@@ -1,0 +1,61 @@
+name: Bridge
+options:
+  bundleIdPrefix: ca.ugomedia
+  deploymentTarget:
+    macOS: "26.0"
+  xcodeVersion: "26.0"
+  createIntermediateGroups: true
+packages:
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    from: "1.3.0"
+targets:
+  Bridge:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/Bridge
+        excludes:
+          - "Resources/AppIcon.iconset"
+    dependencies:
+      - package: SwiftTerm
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_NAME: Bridge
+        PRODUCT_BUNDLE_IDENTIFIER: ca.ugomedia.bridge
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        SWIFT_UPCOMING_FEATURE_STRICT_CONCURRENCY: NO
+        ENABLE_HARDENED_RUNTIME: NO
+        ENABLE_APP_SANDBOX: NO
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Sources/Bridge/Resources/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        OTHER_LDFLAGS: "-framework Carbon"
+    info:
+      path: Sources/Bridge/Resources/Info.plist
+      properties:
+        CFBundleName: Bridge
+        CFBundleDisplayName: Bridge
+        CFBundleIdentifier: ca.ugomedia.bridge
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        CFBundleIconFile: AppIcon
+        CFBundlePackageType: APPL
+        LSMinimumSystemVersion: "26.0"
+        LSApplicationCategoryType: public.app-category.developer-tools
+        NSPrincipalClass: NSApplication
+        NSHighResolutionCapable: true
+        NSSupportsAutomaticTermination: false
+        NSSupportsSuddenTermination: false
+        NSMicrophoneUsageDescription: "Bridge uses the microphone for push-to-talk dictation (hold Fn) into the active terminal. Audio is transcribed on-device and never leaves your Mac."
+        NSSpeechRecognitionUsageDescription: "Bridge transcribes your dictation on-device using Apple's speech models."
+        NSHumanReadableCopyright: "© 2026 UGO Media · ugomedia.ca"
+        CFBundleURLTypes:
+          - CFBundleURLName: ca.ugomedia.bridge
+            CFBundleURLSchemes: [bridge]

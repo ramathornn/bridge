@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>Bridge remote</title>
+<meta name="description" content="Every Bridge tab on this Mac: what each one last said, and a way to answer it.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;500&family=Onest:wght@400&family=JetBrains+Mono&display=swap" rel="stylesheet">
+<style>
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: Ultraviolet (deal 1/3, seed bridge-remote-phone-served-12d8·18860c75·2026-12-01·r0)
+ * nav: a one-line top bar, the wordmark and the count of tabs waiting · signature: the tab row with its unread dot, the last thing said and its answer buttons · states: loading, empty, error, pairing, full · ultraviolet: lavender, the pigment turned from violet to blue 262 because the owner asked for a blue dot
+ * axes: light/geometric-sans/cool · posture: committed · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S5 R4 V4 · weakest: H, a waiting row and a quiet row weighed the same; the waiting group now leads and carries the only filled buttons */
+/* Hallmark · answered F4 · the dark fill marks the pressed view in the messages and terminal switch, not an action; blue stays the one action fill */
+:root {
+  color-scheme: light;
+  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --dur-micro: 120ms;
+  --color-error: oklch(52% 0.19 27);
+  --color-paper: oklch(95% 0.02 265); --color-paper-2: oklch(92% 0.03 265); --color-paper-3: oklch(89% 0.035 265);
+  --color-ink: oklch(18% 0.02 265); --color-ink-2: oklch(28% 0.03 265); --color-muted: oklch(46% 0.05 265);
+  --color-rule: oklch(84% 0.04 265); --color-rule-2: oklch(70% 0.07 262);
+  --color-accent: oklch(50% 0.21 262); --color-accent-deep: oklch(43% 0.19 262); --color-accent-soft: oklch(86% 0.07 262);
+  --color-accent-ink: oklch(97% 0.01 265); --color-focus: oklch(50% 0.21 262);
+  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif; --font-body: "Onest", ui-sans-serif, system-ui, sans-serif;
+  --font-outlier: "JetBrains Mono", ui-monospace, monospace;
+  --radius-card: 16px; --radius-pill: 999px; --rule-hair: 1px;
+  --z-sticky: 200;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { overflow-x: clip; }
+body { margin: 0; background: var(--color-paper-2); color: var(--color-ink); font-family: var(--font-body); font-size: var(--text-md); line-height: 1.5; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; caret-color: var(--color-accent); }
+::selection { background: color-mix(in oklab, var(--color-accent) 25%, transparent); }
+:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+p, h1, h2 { margin: 0; } h1, h2 { text-wrap: balance; } html { scrollbar-color: var(--color-muted) var(--color-paper-2); }
+button, input { font: inherit; }
+[hidden] { display: none !important; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.app { max-width: 40rem; margin-inline: auto; min-height: 100dvh; display: flex; flex-direction: column; }
+.bar { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; align-items: center; gap: var(--space-sm); min-height: 56px; padding-inline: var(--space-md); padding-top: env(safe-area-inset-top); background: var(--color-paper-2); border-bottom: var(--rule-hair) solid var(--color-rule); }
+.bar h1 { font: 500 var(--text-lg)/1 var(--font-display); letter-spacing: -0.03em; text-transform: lowercase; }
+.bar h1.bar__title { font-size: var(--text-md); letter-spacing: 0; text-transform: none; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar__state { margin-left: auto; font: 500 var(--text-xs)/1 var(--font-display); text-transform: lowercase; color: var(--color-muted); white-space: nowrap; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; max-width: 100%; padding: 0 var(--space-md); border: 0; border-radius: var(--radius-pill); background: var(--color-accent); color: var(--color-accent-ink); font: 500 var(--text-sm)/1 var(--font-display); text-transform: lowercase; white-space: nowrap; cursor: pointer; touch-action: manipulation; transition: background-color var(--dur-micro) var(--ease-out); }
+.btn > span { overflow: hidden; text-overflow: ellipsis; }
+.btn:hover { background: var(--color-accent-deep); }
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+.btn--quiet { background: transparent; color: var(--color-ink); box-shadow: inset 0 0 0 1.5px var(--color-rule-2); }
+.btn--quiet:hover { background: var(--color-paper-3); }
+.btn--quiet[aria-pressed="true"] { background: var(--color-ink); color: var(--color-paper); box-shadow: none; }
+.btn--key { min-height: 36px; padding: 0 var(--space-sm); font-family: var(--font-outlier); font-size: var(--text-xs); text-transform: none; }
+
+.group { padding: var(--space-md) var(--space-md) var(--space-2xs); font: 500 var(--text-xs)/1.3 var(--font-display); text-transform: lowercase; color: var(--color-muted); }
+.rows { list-style: none; margin: 0; padding: 0; }
+.row { display: grid; grid-template-columns: var(--space-sm) minmax(0, 1fr) auto; column-gap: var(--space-sm); align-items: start; padding: var(--space-sm) var(--space-md); border-bottom: var(--rule-hair) solid var(--color-rule); }
+.row__open { display: contents; color: inherit; text-decoration: none; cursor: pointer; }
+.row:has(.row__open:hover) { background: var(--color-paper-3); }
+.row:has(.row__open:active) { background: var(--color-accent-soft); }
+.row:has(.row__open:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.row__dot { width: 10px; height: 10px; margin-top: var(--space-xs); border-radius: var(--radius-pill); }
+.row--unread .row__dot { background: var(--color-accent); }
+.row__name { display: block; font: 500 var(--text-md)/1.3 var(--font-display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row__last { font-size: var(--text-sm); line-height: 1.4; color: var(--color-ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.row__last--shell { font-family: var(--font-outlier); font-size: var(--text-xs); }
+.row__side { display: grid; justify-items: end; gap: var(--space-2xs); font: 500 var(--text-xs)/1.3 var(--font-display); text-transform: lowercase; color: var(--color-muted); white-space: nowrap; }
+.row__answers { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-top: var(--space-xs); min-width: 0; }
+.row--ghost .row__name, .row--ghost .row__last { background: var(--color-paper-3); border-radius: var(--radius-pill); color: transparent; }
+
+.note { padding: var(--space-xl) var(--space-md); display: grid; gap: var(--space-xs); justify-items: start; }
+.note h2 { font: 500 var(--text-lg)/1.2 var(--font-display); text-transform: lowercase; }
+.note p { color: var(--color-ink-2); max-width: 34ch; }
+.note--error h2 { color: var(--color-error); }
+.pair { display: grid; grid-template-columns: minmax(0, 12rem) auto; gap: var(--space-xs); margin-top: var(--space-sm); }
+.field { min-height: 40px; min-width: 0; padding: 0 var(--space-md); border: 0; border-radius: var(--radius-pill); background: var(--color-paper); color: var(--color-ink); font-size: var(--text-md); box-shadow: inset 0 0 0 1.5px var(--color-muted); }
+.field:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.field::placeholder { color: var(--color-muted); }
+.pair__help { min-height: 1lh; font-size: var(--text-sm); color: var(--color-error); }
+
+.seg { display: flex; gap: var(--space-2xs); padding: var(--space-xs) var(--space-md); border-bottom: var(--rule-hair) solid var(--color-rule); }
+.seg .btn { min-height: 36px; flex: 1; }
+.thread { flex: 1; display: grid; align-content: start; gap: var(--space-md); padding: var(--space-md); }
+.thread__asked { font-size: var(--text-sm); color: var(--color-muted); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.thread__said { background: var(--color-paper); border-radius: var(--radius-card); padding: var(--space-sm) var(--space-md); display: grid; gap: var(--space-xs); font-size: var(--text-sm); line-height: 1.5; }
+.md { display: grid; gap: var(--space-xs); min-width: 0; overflow-wrap: anywhere; }
+.md ul, .md ol { margin: 0; padding-left: var(--space-lg); display: grid; gap: var(--space-2xs); }
+.md strong, .md__head { font-weight: 500; font-family: var(--font-display); color: var(--color-ink); }
+.md__head { font-size: var(--text-md); line-height: 1.3; margin-top: var(--space-2xs); }
+.md code { font: 400 0.9em/1.4 var(--font-outlier); background: var(--color-paper-3); border-radius: var(--space-2xs); padding: 0 var(--space-2xs); }
+.md pre { margin: 0; padding: var(--space-xs) var(--space-sm); background: var(--color-paper-3); border-radius: var(--space-xs); font: 400 var(--text-xs)/1.5 var(--font-outlier); white-space: pre; overflow-x: auto; }
+.md a { color: var(--color-accent-deep); text-underline-offset: 0.16em; }
+.thread__said time { font: 500 var(--text-xs)/1 var(--font-display); color: var(--color-muted); }
+.thread__note { font-size: var(--text-sm); line-height: 1.5; color: var(--color-ink-2); }
+.thread__live { margin: 0; padding: var(--space-sm) var(--space-md); border-radius: var(--radius-card); box-shadow: inset 0 0 0 1.5px var(--color-rule-2); font: 400 var(--text-xs)/1.5 var(--font-outlier); white-space: pre; overflow-x: auto; }
+.ask { margin: var(--space-md); margin-top: 0; background: var(--color-accent-soft); border-radius: var(--radius-card); padding: var(--space-sm) var(--space-md); display: grid; gap: var(--space-sm); font-size: var(--text-sm); }
+.ask div { display: flex; flex-wrap: wrap; gap: var(--space-xs); min-width: 0; }
+.term { flex: 1; margin: 0; padding: var(--space-md); background: var(--color-paper); font: 400 var(--text-xs)/1.5 var(--font-outlier); white-space: pre; overflow-x: auto; }
+
+.composer { position: sticky; bottom: 0; display: grid; gap: var(--space-xs); padding: var(--space-sm) var(--space-md); padding-bottom: calc(var(--space-md) + env(safe-area-inset-bottom)); border-top: var(--rule-hair) solid var(--color-rule); background: var(--color-paper-2); }
+.composer__keys { display: flex; gap: var(--space-2xs); overflow-x: auto; scrollbar-width: none; }
+.composer__line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-xs); }
+
+@media (prefers-reduced-motion: reduce) { .btn { transition: none; } .btn:active { transform: none; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="bar">
+    <button type="button" class="btn btn--quiet" id="back" hidden>tabs</button>
+    <h1 id="title">bridge</h1>
+    <span class="bar__state" id="state" role="status"></span>
+  </header>
+
+  <main id="list">
+    <ul class="rows" aria-hidden="true">
+      <li class="row row--ghost"><span class="row__dot"></span><span><span class="row__name">loading</span><span class="row__last">loading your tabs</span></span></li>
+      <li class="row row--ghost"><span class="row__dot"></span><span><span class="row__name">loading</span><span class="row__last">loading your tabs</span></span></li>
+      <li class="row row--ghost"><span class="row__dot"></span><span><span class="row__name">loading</span><span class="row__last">loading your tabs</span></span></li>
+    </ul>
+    <noscript><div class="note"><h2>this page needs javascript</h2><p>Turn it on in your browser to see your tabs.</p></div></noscript>
+  </main>
+
+  <main id="pairing" hidden>
+    <form class="note" id="pair-form">
+      <h2>pair this phone</h2>
+      <p>Enter the six digit code shown in Bridge on your Mac, under the remote switch.</p>
+      <div class="pair">
+        <input class="field" id="pair-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="Pairing code" aria-describedby="pair-help" placeholder="000000">
+        <button type="submit" class="btn">pair</button>
+      </div>
+      <p class="pair__help" id="pair-help" role="alert"></p>
+    </form>
+  </main>
+
+  <main id="session" hidden>
+    <div class="seg" id="seg" hidden>
+      <button type="button" class="btn btn--quiet" data-view="messages" aria-pressed="true">messages</button>
+      <button type="button" class="btn btn--quiet" data-view="terminal" aria-pressed="false">terminal</button>
+    </div>
+    <div class="thread" id="thread" hidden></div>
+    <pre class="term" id="term" aria-label="Terminal output" tabindex="0" hidden></pre>
+    <div id="ask"></div>
+    <form class="composer" id="composer">
+      <div class="composer__keys">
+        <button type="button" class="btn btn--quiet btn--key" data-key="esc">esc</button>
+        <button type="button" class="btn btn--quiet btn--key" data-key="ctrl-c">ctrl c</button>
+        <button type="button" class="btn btn--quiet btn--key" data-key="tab">tab</button>
+        <button type="button" class="btn btn--quiet btn--key" data-key="up">up</button>
+        <button type="button" class="btn btn--quiet btn--key" data-key="down">down</button>
+        <button type="button" class="btn btn--quiet btn--key" data-key="enter">enter</button>
+      </div>
+      <div class="composer__line">
+        <input class="field" id="message" name="message" type="text" aria-label="Message to this tab" placeholder="Message this tab" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
+        <button type="submit" class="btn btn--quiet">send</button>
+      </div>
+    </form>
+  </main>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const el = { list: $("list"), pairing: $("pairing"), session: $("session"), back: $("back"), title: $("title"), state: $("state"),
+               seg: $("seg"), thread: $("thread"), term: $("term"), ask: $("ask"), message: $("message") };
+  let paired = true, timer = null, lastList = "", lastDetail = "", lastAsk = "";
+
+  const api = async (path, body) => {
+    const res = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Bridge": "1" }, body: JSON.stringify(body) } : {});
+    if (res.status === 401) { paired = false; throw new Error("pair"); }
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "failed");
+    return res.json();
+  };
+
+  const route = () => {
+    const m = location.hash.match(/^#\/t\/([0-9A-Fa-f-]{36})(?:\/(messages|terminal))?$/);
+    return m ? { id: m[1], view: m[2] } : {};
+  };
+
+  // Claude writes markdown. Everything is escaped first; only these few shapes become tags.
+  const inline = (t) => esc(t)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(])\*([^*\s][^*]*)\*(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer noopener">$1</a>');
+  const md = (text) => {
+    const out = []; let para = [], list = null, pre = null;
+    const flush = () => {
+      if (para.length) { out.push(`<p>${inline(para.join(" "))}</p>`); para = []; }
+      if (list) { out.push(`<${list.tag}>${list.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${list.tag}>`); list = null; }
+    };
+    for (const raw of String(text).split("\n")) {
+      const line = raw.trim();
+      if (pre) { if (line.startsWith("```")) { out.push(`<pre>${esc(pre.join("\n"))}</pre>`); pre = null; } else pre.push(raw); continue; }
+      if (line.startsWith("```")) { flush(); pre = []; continue; }
+      if (!line) { flush(); continue; }
+      let m;
+      if (line.startsWith("|")) { flush(); const last = out[out.length - 1]; if (last && last.startsWith("<pre data-t>")) out[out.length - 1] = last.replace(/<\/pre>$/, "\n" + esc(line) + "</pre>"); else out.push(`<pre data-t>${esc(line)}</pre>`); }
+      else if ((m = line.match(/^#{1,6}\s+(.*)$/))) { flush(); out.push(`<p class="md__head">${inline(m[1])}</p>`); }
+      else if ((m = line.match(/^[-*•]\s+(.*)$/))) { if (para.length || (list && list.tag !== "ul")) flush(); (list ||= { tag: "ul", items: [] }).items.push(m[1]); }
+      else if ((m = line.match(/^\d+[.)]\s+(.*)$/))) { if (para.length || (list && list.tag !== "ol")) flush(); (list ||= { tag: "ol", items: [] }).items.push(m[1]); }
+      else if (list && /^\s/.test(raw)) list.items[list.items.length - 1] += " " + line;
+      else { if (list) flush(); para.push(line); }
+    }
+    if (pre) out.push(`<pre>${esc(pre.join("\n"))}</pre>`);
+    flush();
+    return `<div class="md">${out.join("")}</div>`;
+  };
+
+  const ago = (at, now) => {
+    if (!at) return "";
+    const s = Math.max(0, now - at);
+    if (s < 45) return "now";
+    if (s < 3600) return Math.round(s / 60) + " min";
+    if (s < 86400) return Math.round(s / 3600) + " hr";
+    return Math.round(s / 86400) + " d";
+  };
+
+  const answers = (t, withOpen) => {
+    const opts = (t.prompt?.options || []).map((o, i) =>
+      `<button type="button" class="btn${i ? " btn--quiet" : ""}" data-answer="${esc(o.key)}" data-tab="${esc(t.id)}" title="${esc(o.label)}"><span>${esc(o.label.length > 30 ? o.label.slice(0, 29) + "…" : o.label)}</span></button>`).join("");
+    return opts + (withOpen ? `<a class="btn btn--quiet" href="#/t/${esc(t.id)}">open</a>` : "");
+  };
+
+  const row = (t, now) => `
+    <li class="row${t.unread ? " row--unread" : ""}">
+      <a class="row__open" href="#/t/${esc(t.id)}">
+        <span class="row__dot">${t.unread ? '<span class="visually-hidden">unread</span>' : ""}</span>
+        <span><span class="row__name">${esc(t.title)}</span><span class="row__last${t.kind === "shell" ? " row__last--shell" : ""}">${esc(t.last || (t.kind === "claude" ? "No messages yet" : ""))}</span></span>
+        <span class="row__side"><span>${esc(t.status === "exited" ? "exited" : ago(t.at, now))}</span><span>${esc(t.kind)}</span>${t.folder ? `<span>${esc(t.folder)}</span>` : ""}</span>
+      </a>
+      ${t.prompt ? `<span class="row__answers">${answers(t, true)}</span>` : ""}
+    </li>`;
+
+  const note = (cls, head, text) => `<div class="note ${cls}"><h2>${esc(head)}</h2><p>${esc(text)}</p></div>`;
+
+  const show = (which) => {
+    for (const k of ["list", "pairing", "session"]) el[k].hidden = k !== which;
+    el.back.hidden = which !== "session";
+    if (which !== "session") { el.title.textContent = "bridge"; el.title.className = ""; }
+  };
+
+  const offline = () => {
+    el.state.textContent = "not connected";
+    if (!el.session.hidden) return;
+    lastList = "";
+    el.list.innerHTML = note("note--error", "can’t reach bridge", "Remote may be switched off, or this phone left the Mac’s network. This page retries on its own.");
+  };
+
+  async function refreshList() {
+    const data = await api("/api/state");
+    show("list");
+    const groups = [["waiting", "waiting on you"], ["working", "working"], ["quiet", "quiet"]];
+    const of = (g) => data.tabs.filter((t) => (t.status === "exited" ? "quiet" : t.status) === g);
+    const w = of("waiting").length, k = of("working").length;
+    el.state.textContent = [w ? w + " waiting" : "", k ? k + " working" : ""].filter(Boolean).join(", ") || data.tabs.length + (data.tabs.length === 1 ? " tab" : " tabs");
+    const html = data.tabs.length
+      ? groups.map(([g, label]) => of(g).length ? `<h2 class="group">${label}</h2><ul class="rows">${of(g).map((t) => row(t, data.now)).join("")}</ul>` : "").join("")
+      : note("", "no tabs open", "Open a tab in Bridge on your Mac and it shows up here.");
+    if (html !== lastList) { el.list.innerHTML = html; lastList = html; }
+  }
+
+  async function refreshSession(r) {
+    const t = await api("/api/tab?id=" + encodeURIComponent(r.id));
+    show("session");
+    const claude = t.kind === "claude";
+    const view = claude ? (r.view || "messages") : "terminal";
+    el.title.textContent = t.title; el.title.className = "bar__title";
+    el.state.textContent = t.status === "waiting" ? "needs you" : t.status;
+    el.seg.hidden = !claude;
+    for (const b of el.seg.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.view === view));
+    el.thread.hidden = view !== "messages"; el.term.hidden = view !== "terminal";
+    el.message.placeholder = claude ? "Message this tab" : "Type a command";
+
+    const key = view + JSON.stringify(view === "messages" ? [t.items, t.live] : t.screen);
+    if (key !== lastDetail) {
+      const pinned = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 80 || !lastDetail;
+      if (view === "messages") {
+        const live = t.live ? `<pre class="thread__live" aria-label="Live terminal output">${esc(t.live)}</pre>` : "";
+        el.thread.innerHTML = t.items.length || live ? t.items.map((i) => i.kind === "asked"
+          ? `<p class="thread__asked">${esc(i.text)}</p>`
+          : i.kind === "note" ? `<div class="thread__note">${md(i.text)}</div>`
+          : `<div class="thread__said">${md(i.text)}${i.at ? `<time>${esc(new Date(i.at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</time>` : ""}</div>`).join("") + live
+          : note("", "no messages yet", "When Claude finishes something in this tab, its message lands here. The terminal view shows it live.");
+      } else {
+        el.term.textContent = t.screen || "";
+      }
+      lastDetail = key;
+      if (pinned) window.scrollTo(0, document.documentElement.scrollHeight);
+    }
+    const ask = t.prompt ? `<div class="ask"><p>${esc(t.prompt.question)}</p><div>${answers(t, false)}</div></div>` : "";
+    if (ask !== lastAsk) { el.ask.innerHTML = ask; lastAsk = ask; }
+  }
+
+  async function tick() {
+    clearTimeout(timer);
+    const r = route();
+    try {
+      if (!paired) { show("pairing"); el.state.textContent = ""; return; }
+      if (r.id) await refreshSession(r); else await refreshList();
+    } catch (e) {
+      if (e.message === "pair") { show("pairing"); el.state.textContent = ""; return; }
+      if (e.message === "gone") { location.hash = ""; return; }
+      offline();
+    }
+    timer = setTimeout(tick, document.hidden ? 5000 : r.id ? 1000 : 1500);
+  }
+
+  const pair = async (code) => {
+    const help = $("pair-help");
+    help.textContent = "";
+    try {
+      await api("/api/pair", { code });
+      paired = true; tick();
+    } catch (e) {
+      help.textContent = e.message === "locked" ? "Too many wrong codes. Switch Remote off and on in Bridge for a new one."
+        : e.message === "code" ? "That code does not match the one in Bridge." : "Can’t reach Bridge. Check that Remote is on.";
+      show("pairing");
+    }
+  };
+
+  const send = (body) => api("/api/send", body).then(tick).catch(tick);
+
+  $("pair-form").addEventListener("submit", (e) => { e.preventDefault(); pair($("pair-code").value.trim()); });
+  $("composer").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const r = route(), text = el.message.value;
+    if (!r.id) return;
+    if (text) { send({ id: r.id, text }); el.message.value = ""; } else send({ id: r.id, key: "enter" });
+  });
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const r = route();
+    if (b.dataset.answer) { b.disabled = true; send({ id: b.dataset.tab, key: b.dataset.answer }); }
+    else if (b.dataset.key && r.id) send({ id: r.id, key: b.dataset.key });
+    else if (b.dataset.view && r.id) location.hash = `#/t/${r.id}/${b.dataset.view}`;
+    else if (b.id === "back") location.hash = "";
+  });
+  window.addEventListener("hashchange", () => { lastDetail = ""; lastAsk = ""; lastList = ""; window.scrollTo(0, 0); tick(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+
+  const code = new URLSearchParams(location.search).get("code");
+  if (code) {
+    history.replaceState(null, "", location.pathname + location.hash);
+    api("/api/state").then(tick, () => pair(code));
+  } else tick();
+})();
+</script>
+</body>
+</html>

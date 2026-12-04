@@ -1,0 +1,14 @@
+# Build output and XcodeGen-generated project (regenerate with Scripts/build.sh)
+build/
+Bridge.xcodeproj/
+DerivedData/
+.DS_Store
+*.xcuserstate
+xcuserdata/
+.swiftpm/
+
+# Personal signing identity
+Config/Local.xcconfig
+
+# Design tool state
+.hallmark/

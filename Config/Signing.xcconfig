@@ -1,0 +1,9 @@
+// Code signing. By default the app is signed ad hoc ("sign to run locally"),
+// which needs no Apple developer account.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+
+// To sign with your own certificate, create Config/Local.xcconfig (not checked in)
+// and set CODE_SIGN_IDENTITY and DEVELOPMENT_TEAM there. See the README.
+#include? "Local.xcconfig"
