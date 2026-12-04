@@ -1,11 +1,16 @@
 # Bridge
 
-A small native macOS terminal built for running many Claude Code sessions at once.
+A small native macOS terminal that stays light with a lot of tabs open. Use it for
+anything: a plain shell, Claude Code, Codex, OpenCode or whatever else you run.
 Made by [UGO Media](https://ugomedia.ca).
 
 ![Bridge with three tabs, one running Claude Code](docs/screenshots/tabs.png)
 
 ## Features
+
+Most of Bridge works with any program. Three things are made for Claude Code: History,
+the Activity panel and the ⇧⌘A shortcut. You can point ⇧⌘A at another tool by changing
+`claudeCommand` in `settings.json`.
 
 **Tabs.** On top or in a sidebar (⇧⌘B). Drag to reorder, drag out of the window to tear
 a tab off, drop it on another Bridge window to dock it. ⇧⌘A opens a new tab already
@@ -184,8 +189,8 @@ authors whose work SwiftTerm builds on.
 | [h](https://github.com/rarestype/h) | Pulled in by SwiftTerm | Apache 2.0 |
 | [XcodeGen](https://github.com/yonaskolb/XcodeGen) | Generates the Xcode project (build tool, not shipped) | MIT |
 
-Bridge is built for [Claude Code](https://claude.com/claude-code) and is not affiliated
-with Anthropic. The dictation uses Apple's on-device speech recognition.
+Bridge is not affiliated with Anthropic, OpenAI or the makers of any other tool you run
+in it. The dictation uses Apple's on-device speech recognition.
 
 ## License
 
