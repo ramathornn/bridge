@@ -37,12 +37,17 @@ follow-up question about it. This is read from Claude Code's own transcripts on 
 
 ![The activity panel beside a Claude Code session](docs/screenshots/activity.png)
 
-**Closed chats.** Bridge remembers the Claude chats whose tabs you closed, so you can
-reopen one and carry on where it stopped.
+**History and resume.** Bridge remembers the Claude chats whose tabs you closed. Open
+History, click one, and it comes back in a new tab, in the same folder, where it stopped.
 
-**Phone remote.** Switch it on and Bridge serves a small page to your phone: every tab,
-what each one last said, and a box to type into it. It only answers devices on your
-local network that have entered the pairing code, and it is off until you turn it on.
+![The History panel listing two closed Claude chats](docs/screenshots/history.png)
+
+**Remote.** Switch it on and Bridge serves a small page you open in the browser on your
+phone or another computer: every tab, what each one last said, and a box to type into
+it. It only answers devices on your local network that have entered the pairing code,
+and it is off until you turn it on.
+
+<img src="docs/screenshots/remote.png" width="390" alt="The remote page in a phone browser, listing each tab and what it last said">
 
 **Plain settings.** Settings and shortcuts are JSON files that reload as you save them.
 
