@@ -43,14 +43,30 @@ final class HotkeyWindowController: MainWindowController {
         // or a change to the hotkey settings, uses the configured edge and size.
         if let rel = savedFrame { apply(relative: rel) } else { position() }
         applyLevel()
+        let front = NSWorkspace.shared.frontmostApplication
+        previousApp = front == .current ? nil : front
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         focusActive()
     }
 
-    private func hide() {
+    /// The app that was in front when the window was summoned; it gets the focus back on hide.
+    private var previousApp: NSRunningApplication?
+
+    /// `returnFocus` is false when the window hides because it already lost focus to something else.
+    private func hide(returnFocus: Bool = true) {
         rememberFrame()
         window?.orderOut(nil)
+        let previous = previousApp
+        previousApp = nil
+        guard returnFocus, NSApp.isActive else { return }
+        // Otherwise Bridge stays the active app with nothing on screen, and the next ⌘T lands here.
+        if let previous, !previous.isTerminated {
+            if #available(macOS 14.0, *) { NSApp.yieldActivation(to: previous) }
+            previous.activate(options: [])
+        } else if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) {
+            NSApp.hide(nil)
+        }
     }
 
     override func applySettings() {
@@ -143,6 +159,6 @@ final class HotkeyWindowController: MainWindowController {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if SettingsStore.shared.settings.hotkeyWindow.autohideOnBlur { hide() }
+        if SettingsStore.shared.settings.hotkeyWindow.autohideOnBlur { hide(returnFocus: false) }
     }
 }
