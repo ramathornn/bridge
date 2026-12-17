@@ -37,6 +37,7 @@ final class TerminalSurface: LocalProcessTerminalView {
         self.bridge = bridge
         processDelegate = bridge
         applyAppearance(settings)
+        scrollerStyle = .legacy   // always-visible scrollbar on the right; the default overlay one only shows mid-scroll
         nonisolated(unsafe) weak var weakSelf = self
         setProcessOutputHandler {
             Task { @MainActor in weakSelf?.noteOutput() }
