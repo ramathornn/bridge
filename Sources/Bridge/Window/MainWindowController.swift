@@ -379,6 +379,8 @@ class MainWindowController: NSWindowController, NSWindowDelegate, TerminalSurfac
 
     /// Detaches `tab` (sessions keep running) so another window can adopt it.
     func detach(_ tab: Tab) -> Tab {
+        // The hotkey window never closes: when its last tab leaves, a fresh one takes its place.
+        if isHotkeyWindow, workspace.tabs.count == 1 { addTab(command: nil, select: false) }
         paneContainer.subviews.forEach { $0.removeFromSuperview() }
         removeFromWorkspace(tab)
         return tab
@@ -433,20 +435,27 @@ class MainWindowController: NSWindowController, NSWindowDelegate, TerminalSurfac
     }
 
     private func tabDragMoved(_ tab: Tab, at p: NSPoint) {
-        guard let window else { return }
-        if window.frame.contains(p) { TabDragGhost.shared.hide() } else { TabDragGhost.shared.show(title: tab.title, at: p) }
+        if dropStaysHere(p) { TabDragGhost.shared.hide() } else { TabDragGhost.shared.show(title: tab.title, at: p) }
+    }
+
+    /// Whether a tab dropped at screen point `p` stays in this window: the point is on this window and no
+    /// other Bridge window (e.g. the always-on-top hotkey window) is covering it there.
+    private func dropStaysHere(_ p: NSPoint) -> Bool {
+        guard let window, window.frame.contains(p) else { return false }
+        guard let app = NSApp.delegate as? AppDelegate else { return true }
+        return app.windowController(at: p) === self
     }
 
     private func tabDragEnded(_ tab: Tab, at p: NSPoint) {
         TabDragGhost.shared.hide()
         workspace.pruneEmptyFolders()
         persist()
-        guard let window, !window.frame.contains(p), let app = NSApp.delegate as? AppDelegate else { return }
-        if let target = app.windowController(at: p, excluding: self) {
+        guard !dropStaysHere(p), let app = NSApp.delegate as? AppDelegate else { return }
+        if let target = app.windowController(at: p), target !== self {
             let moved = detach(tab)
             target.adopt(moved, at: target.dropIndex(for: p))
             target.window?.makeKeyAndOrderFront(nil)
-        } else if workspace.tabs.count > 1 {
+        } else if workspace.tabs.count > 1 || isHotkeyWindow {
             let moved = detach(tab)
             app.openWindow(adopting: moved, at: p)
         }

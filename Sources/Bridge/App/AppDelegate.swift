@@ -102,13 +102,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wc.window?.makeKeyAndOrderFront(nil)
     }
 
-    /// Frontmost visible Bridge window under screen point `p`, other than `excluded`.
-    func windowController(at p: NSPoint, excluding excluded: MainWindowController) -> MainWindowController? {
+    /// Topmost visible Bridge window under screen point `p`. A higher window level (the always-on-top
+    /// hotkey window, a pinned window) wins over front-to-back order.
+    func windowController(at p: NSPoint) -> MainWindowController? {
+        var best: (wc: MainWindowController, level: Int)?
         for window in NSApp.orderedWindows where window.isVisible && window.frame.contains(p) {
             guard let wc = window.windowController as? MainWindowController else { continue }
-            return wc === excluded ? nil : wc
+            if best == nil || window.level.rawValue > best!.level { best = (wc, window.level.rawValue) }
         }
-        return nil
+        return best?.wc
     }
 
     var activeWindowController: MainWindowController? {
