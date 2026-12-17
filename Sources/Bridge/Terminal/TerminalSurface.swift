@@ -166,10 +166,21 @@ final class TerminalSurface: LocalProcessTerminalView {
         surfaceDelegate?.surfaceDidOutput(self)
     }
 
+    // MARK: Copy
+
+    /// Clipboard change count the last time Bridge looked at it. A change shortly after a mouse release
+    /// or a forwarded ⌘C is the running program's own copy.
+    private var clipBaseline = NSPasteboard.general.changeCount
+
+    /// What the running program last copied from its own selection. Programs that take the mouse
+    /// (Claude Code in fullscreen mode) draw and copy their selection themselves, and drop the
+    /// highlight when ⌘C reaches them. While this is set, ⌘C is answered here instead.
+    private var programCopy: String?
+
     override func mouseUp(with event: NSEvent) {
         super.mouseUp(with: event)
-        guard copyOnSelect else { return }
-        copySelection()
+        if copyOnSelect { copySelection() }
+        watchForProgramCopy()
     }
 
     override func copy(_ sender: Any) {
@@ -178,8 +189,115 @@ final class TerminalSurface: LocalProcessTerminalView {
 
     private func copySelection() {
         guard let text = getSelection(), !text.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(Self.reflowed(text, columns: ptyColumns ?? 80), forType: .string)
+        writeClipboard(Self.reflowed(text, columns: ptyColumns ?? 80))
+    }
+
+    /// Plain text always; HTML as well when the text holds a list, so Teams, Outlook and Notes paste
+    /// real bullets. Terminals and editors keep taking the plain flavour.
+    private func writeClipboard(_ plain: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        if let html = Self.html(plain) {
+            pb.declareTypes([.html, .string], owner: nil)
+            pb.setString(html, forType: .html)
+        }
+        pb.setString(plain, forType: .string)
+        clipBaseline = pb.changeCount
+    }
+
+    private func watchForProgramCopy() {
+        for delay in [0.05, 0.2, 0.5, 1.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.adoptProgramCopy() }
+        }
+    }
+
+    /// The program copied its own selection (OSC 52 or pbcopy): remember it, and add the list HTML.
+    private func adoptProgramCopy() {
+        let pb = NSPasteboard.general
+        guard pb.changeCount != clipBaseline, NSApp.isActive, window?.firstResponder === self else { return }
+        clipBaseline = pb.changeCount
+        guard !selectionActive, pb.string(forType: .html) == nil,
+              let text = pb.string(forType: .string), !text.isEmpty else { return }
+        programCopy = text
+        if Self.html(text) != nil { writeClipboard(text) }
+    }
+
+    /// ⌘C with no selection of Bridge's own. Returns true when the key should not reach the program.
+    private func interceptProgramCopyKey() -> Bool {
+        if let held = programCopy {
+            if NSPasteboard.general.string(forType: .string) != held { writeClipboard(held) }
+            return true
+        }
+        clipBaseline = NSPasteboard.general.changeCount
+        watchForProgramCopy()
+        return false
+    }
+
+    /// HTML for text that contains a list, nil otherwise. Bullets and numbers become nested
+    /// `<ul>` / `<ol>`; every other line stays a paragraph line.
+    static func html(_ text: String) -> String? {
+        struct Line { let indent: Int; let ordered: Bool?; let body: String }   // ordered nil: not a list item
+        let gutter: Set<Character> = [" ", "\t", "│", "┃", "▎", "▏", "▌", "⎿", "⏺"]
+        func parse(_ raw: String) -> Line {
+            let rest = raw.drop(while: { gutter.contains($0) })
+            let indent = raw.count - rest.count
+            for marker in ["- ", "* ", "• ", "– ", "— ", "◦ ", "▪ ", "· "] where rest.hasPrefix(marker) {
+                return Line(indent: indent, ordered: false, body: rest.dropFirst(marker.count).trimmingCharacters(in: .whitespaces))
+            }
+            let digits = rest.prefix(while: { $0.isASCII && $0.isNumber })
+            let after = rest.dropFirst(digits.count)
+            if (1...3).contains(digits.count), after.hasPrefix(". ") || after.hasPrefix(") ") {
+                return Line(indent: indent, ordered: true, body: after.dropFirst(2).trimmingCharacters(in: .whitespaces))
+            }
+            return Line(indent: indent, ordered: nil, body: rest.trimmingCharacters(in: .whitespaces))
+        }
+        func escaped(_ s: String) -> String {
+            s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+        }
+        let lines = text.components(separatedBy: "\n").map(parse)
+        guard lines.contains(where: { $0.ordered != nil && !$0.body.isEmpty }) else { return nil }
+
+        var out = ""
+        var open: [(indent: Int, tag: String)] = []   // lists still open, each with an open <li>
+        var paragraph: [String] = []
+        var afterBlank = false
+        func flushParagraph() {
+            if !paragraph.isEmpty { out += "<p>" + paragraph.joined(separator: "<br>") + "</p>" }
+            paragraph = []
+        }
+        func closeLists(deeperThan indent: Int) {
+            while let last = open.last, last.indent > indent {
+                out += "</li></\(last.tag)>"
+                open.removeLast()
+            }
+        }
+        for line in lines {
+            if line.body.isEmpty { flushParagraph(); afterBlank = true; continue }
+            defer { afterBlank = false }
+            guard let ordered = line.ordered else {
+                if let last = open.last, !afterBlank, line.indent > last.indent {
+                    out += " " + escaped(line.body)            // wrapped tail of the item above
+                } else {
+                    closeLists(deeperThan: -1)
+                    paragraph.append(escaped(line.body))
+                }
+                continue
+            }
+            flushParagraph()
+            let tag = ordered ? "ol" : "ul"
+            closeLists(deeperThan: line.indent)
+            if let last = open.last, last.indent == line.indent, last.tag == tag {
+                out += "</li><li>" + escaped(line.body)
+            } else {
+                if let last = open.last, last.indent == line.indent { closeLists(deeperThan: line.indent - 1) }
+                out += "<\(tag)><li>" + escaped(line.body)
+                open.append((line.indent, tag))
+            }
+        }
+        flushParagraph()
+        closeLists(deeperThan: -1)
+        return "<meta charset=\"utf-8\">" + out
     }
 
     /// Programs like Claude Code word-wrap their own output with real newlines, so a copied
@@ -195,7 +313,7 @@ final class TerminalSurface: LocalProcessTerminalView {
         guard lines.count > 1 else { return text }
         func body(_ s: String) -> Substring { s.drop(while: { $0 == " " }) }
         func startsBlock(_ s: Substring) -> Bool {
-            for marker in ["- ", "* ", "• ", "⏺", "#", ">", "|", "```", "$ "] where s.hasPrefix(marker) { return true }
+            for marker in ["- ", "* ", "• ", "– ", "⏺", "#", ">", "|", "```", "$ "] where s.hasPrefix(marker) { return true }
             let digits = s.prefix(while: { $0.isNumber })
             if !digits.isEmpty, let after = s.dropFirst(digits.count).first, after == "." || after == ")" { return true }
             return false
@@ -248,6 +366,8 @@ final class TerminalSurface: LocalProcessTerminalView {
 
     override func mouseDown(with event: NSEvent) {
         onFocus?()
+        programCopy = nil
+        clipBaseline = NSPasteboard.general.changeCount
         super.mouseDown(with: event)
     }
 
@@ -301,8 +421,15 @@ final class TerminalSurface: LocalProcessTerminalView {
 
     private func installKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.window, self.window?.firstResponder === self,
-                  event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
+            guard let self, event.window === self.window, self.window?.firstResponder === self else { return event }
+            // ⌘C while the program holds the selection: it has already copied it, and sending the key
+            // on would only make it drop its highlight.
+            if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+               event.charactersIgnoringModifiers == "c", !self.selectionActive {
+                return self.interceptProgramCopyKey() ? nil : event
+            }
+            self.programCopy = nil
+            guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
             if self.ghost.isShowing, let s = self.ghost.suggestion {
                 switch event.keyCode {
                 case 48, 124: self.accept(s); return nil          // tab, →: take the ghost text
