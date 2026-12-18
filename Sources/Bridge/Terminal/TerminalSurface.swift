@@ -37,7 +37,9 @@ final class TerminalSurface: LocalProcessTerminalView {
         self.bridge = bridge
         processDelegate = bridge
         applyAppearance(settings)
-        scrollerStyle = .legacy   // always-visible scrollbar on the right; the default overlay one only shows mid-scroll
+        scrollerStyle = .legacy   // reserves the strip on the right; Bridge draws its own scrollbar there (see Scrollbar)
+        scrollbarLimit = settings.general.scrollbackLines
+        installScrollbar()
         nonisolated(unsafe) weak var weakSelf = self
         setProcessOutputHandler {
             Task { @MainActor in weakSelf?.noteOutput() }
@@ -82,7 +84,10 @@ final class TerminalSurface: LocalProcessTerminalView {
     private func begin(_ start: () -> Void) {
         // Push blank lines into scrollback: the prompt lands on the last row, and when the window
         // grows the terminal pulls blank lines back down instead of leaving the prompt mid-screen.
-        if promptAtBottom { feed(text: String(repeating: "\n", count: 400)) }
+        if promptAtBottom {
+            feed(text: String(repeating: "\n", count: Self.bottomPadding))
+            padLines = Self.bottomPadding
+        }
         start()
     }
 
@@ -164,6 +169,124 @@ final class TerminalSurface: LocalProcessTerminalView {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.send(txt: pending) }
         }
         surfaceDelegate?.surfaceDidOutput(self)
+        scheduleScrollbarRefresh(afterOutput: true)
+    }
+
+    // MARK: Scrollbar
+
+    /// Blank lines pushed into scrollback so the first prompt sits on the last row.
+    private static let bottomPadding = 400
+    /// How many of those lines this surface was given. They are not content: the scrollbar leaves them
+    /// out of its range and the view is never allowed to rest inside them.
+    private var padLines = 0
+    private var padSeen = false
+    private var scrollbarLimit = 0
+    private var scrollbarRefreshQueued = false
+    private var scrollbarOutputRefreshQueued = false
+    private let scrollbar = NSScroller(frame: NSRect(x: 0, y: 0, width: 16, height: 100))
+
+    /// SwiftTerm's own scroller counts the padding as content and shows an empty track when there is
+    /// nothing to scroll, and it is private. So it stays hidden and this one sits in its place.
+    private func installScrollbar() {
+        scrollbar.scrollerStyle = .legacy
+        scrollbar.isHidden = true
+        scrollbar.target = self
+        scrollbar.action = #selector(scrollbarMoved)
+        addSubview(scrollbar)
+    }
+
+    private func layoutScrollbar() {
+        for case let theirs as NSScroller in subviews where theirs !== scrollbar {
+            theirs.isHidden = true
+            scrollbar.controlSize = theirs.controlSize
+            scrollbar.frame = theirs.frame
+        }
+    }
+
+    /// Output can arrive thousands of times a second and reading the scroll state copies the visible
+    /// rows, so output refreshes are spaced out. Scrolling refreshes on the next turn of the run loop.
+    private func scheduleScrollbarRefresh(afterOutput: Bool = false) {
+        if afterOutput {
+            guard !scrollbarOutputRefreshQueued else { return }
+            scrollbarOutputRefreshQueued = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                self?.scrollbarOutputRefreshQueued = false
+                self?.refreshScrollbar()
+            }
+        } else {
+            guard !scrollbarRefreshQueued else { return }
+            scrollbarRefreshQueued = true
+            DispatchQueue.main.async { [weak self] in
+                self?.scrollbarRefreshQueued = false
+                self?.refreshScrollbar()
+            }
+        }
+    }
+
+    private struct ScrollRange {
+        /// Rows are absolute: counted from the first line this terminal ever held.
+        var minTop: Int, maxTop: Int, top: Int, rows: Int
+        /// First row of real output while the padding is still in scrollback.
+        var contentTop: Int
+    }
+
+    /// The scrollable range, or nil when there is nothing to scroll (a full-screen program, or output
+    /// shorter than the screen). Never call from a SwiftTerm delegate callback: it takes the terminal lock.
+    private func scrollRange() -> ScrollRange? {
+        guard let snap = terminalContentSnapshot(region: .viewport) else { return nil }
+        let rows = snap.inputState.dimensions.rows
+        let top = snap.capturedRange.lowerBound, maxTop = snap.liveTopRow
+        guard rows > 0, !snap.inputState.isAlternateBuffer else { return nil }
+        if padLines > 0 {
+            if maxTop + rows > padLines { padSeen = true }
+            else if padSeen { padLines = 0 }   // scrollback was cleared (clear, reset): the padding went with it
+        }
+        // Lines already dropped off the top of a full scrollback. Exact while the thumb size is not
+        // clamped by SwiftTerm (under about 100 screens of history), estimated from the limit after that.
+        let thumb = scrollThumbsize
+        let trimmed = thumb > 0.0101 ? maxTop + rows - Int((CGFloat(rows) / thumb).rounded()) : maxTop - scrollbarLimit
+        let minTop = min(max(padLines, trimmed, 0), maxTop)
+        guard maxTop > minTop else { return nil }
+        return ScrollRange(minTop: minTop, maxTop: maxTop, top: top, rows: rows, contentTop: min(padLines, maxTop))
+    }
+
+    private func scroll(from top: Int, to target: Int) {
+        if target < top { scrollUp(lines: top - target) } else if target > top { scrollDown(lines: target - top) }
+    }
+
+    private func refreshScrollbar() {
+        guard let r = scrollRange() else {
+            scrollbar.isHidden = true
+            return
+        }
+        // Scrolled up into the padding: bring the view back to the first real line.
+        if r.top < r.contentTop { scroll(from: r.top, to: r.contentTop) }
+        let span = r.maxTop - r.minTop
+        scrollbar.isHidden = false
+        scrollbar.isEnabled = true
+        scrollbar.knobProportion = CGFloat(r.rows) / CGFloat(r.rows + span)
+        scrollbar.doubleValue = Double(min(max(r.top, r.minTop), r.maxTop) - r.minTop) / Double(span)
+    }
+
+    @objc private func scrollbarMoved() {
+        guard let r = scrollRange() else { return }
+        let page = max(1, r.rows - 1)
+        switch scrollbar.hitPart {
+        case .knob, .knobSlot:
+            scroll(from: r.top, to: r.minTop + Int((scrollbar.doubleValue * Double(r.maxTop - r.minTop)).rounded()))
+        case .decrementPage:
+            scroll(from: r.top, to: max(r.minTop, r.top - page))
+        case .incrementPage:
+            scroll(from: r.top, to: min(r.maxTop, r.top + page))
+        default:
+            break
+        }
+        scheduleScrollbarRefresh()
+    }
+
+    override func scrolled(source: TerminalView, position: Double) {
+        super.scrolled(source: source, position: position)
+        scheduleScrollbarRefresh()
     }
 
     // MARK: Copy
@@ -462,6 +585,8 @@ final class TerminalSurface: LocalProcessTerminalView {
         super.layout()
         if let p = pendingLaunch, hasRealSize { pendingLaunch = nil; begin(p) }
         if ghost.isShowing { ghost.move(to: caretFrame) }
+        layoutScrollbar()
+        scheduleScrollbarRefresh()
     }
 
     // MARK: Grid re-sync after resizes
