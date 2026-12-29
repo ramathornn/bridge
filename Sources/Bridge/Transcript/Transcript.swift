@@ -98,6 +98,8 @@ enum TranscriptEvent: Sendable {
     case call(ToolCall)
     case result(id: String, text: String, isError: Bool, date: Date?)
     case interrupted
+    /// Claude Code's queue of messages sent while it was busy: `enqueue`, `dequeue`, `remove`, `popAll`.
+    case queue(operation: String, id: String, text: String)
 }
 
 /// Reads the whole conversation, tool calls and their output included, from Claude Code's session file.
@@ -115,6 +117,7 @@ enum TranscriptReader {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let userTag = Data(#""type":"user""#.utf8), assistantTag = Data(#""type":"assistant""#.utf8)
+        let queueTag = Data(#""type":"queue-operation""#.utf8)
 
         var events: [TranscriptEvent] = []
         var want = chunkBytes
@@ -134,7 +137,7 @@ enum TranscriptReader {
                     let lineEnd = data[lineStart...].firstIndex(of: 0x0A) ?? lastNewline
                     let line = data[lineStart..<lineEnd]
                     lineStart = lineEnd + 1
-                    guard line.range(of: userTag) != nil || line.range(of: assistantTag) != nil,
+                    guard line.range(of: userTag) != nil || line.range(of: assistantTag) != nil || line.range(of: queueTag) != nil,
                           let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
                     parse(obj, formatter: formatter, into: &events)
                 }
@@ -146,6 +149,11 @@ enum TranscriptReader {
     }
 
     private static func parse(_ obj: [String: Any], formatter: ISO8601DateFormatter, into events: inout [TranscriptEvent]) {
+        if obj["type"] as? String == "queue-operation", let operation = obj["operation"] as? String {
+            let text = (obj["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            events.append(.queue(operation: operation, id: "queued-\(obj["timestamp"] as? String ?? UUID().uuidString)", text: text))
+            return
+        }
         guard let type = obj["type"] as? String, type == "user" || type == "assistant",
               obj["isSidechain"] as? Bool != true, obj["isMeta"] as? Bool != true,
               obj["isCompactSummary"] as? Bool != true,
@@ -261,6 +269,8 @@ enum TranscriptReader {
 @Observable
 final class TranscriptFeed {
     private(set) var entries: [TranscriptEntry] = []
+    /// Messages sent while Claude was busy that it has not picked up yet, oldest first.
+    private(set) var queued: [TranscriptEntry] = []
     /// Runs the user opened or closed by hand, rows they opened, and rows showing their whole output.
     var openRuns = Set<String>()
     var closedRuns = Set<String>()
@@ -285,7 +295,7 @@ final class TranscriptFeed {
         if id != sessionId {
             sessionId = id
             url = nil; offset = 0
-            entries = []; seen = []; place = [:]
+            entries = []; queued = []; seen = []; place = [:]
             openRuns = []; closedRuns = []; openCalls = []; fullCalls = []
         }
         guard !loading else { return true }
@@ -307,6 +317,7 @@ final class TranscriptFeed {
 
     private func apply(_ events: [TranscriptEvent]) {
         var list = entries
+        var waiting = queued
         func closePending() {
             guard let last = list.indices.last, list[last].pending else { return }
             for i in list[last].calls.indices where list[last].calls[i].pending {
@@ -319,6 +330,7 @@ final class TranscriptFeed {
             case .prompt(let id, let text):
                 guard seen.insert(id).inserted else { continue }
                 closePending()
+                if let i = waiting.firstIndex(where: { $0.text == text }) { waiting.remove(at: i) }
                 list.append(TranscriptEntry(id: id, kind: .prompt, text: text))
             case .text(let id, let text):
                 guard seen.insert(id).inserted else { continue }
@@ -338,8 +350,21 @@ final class TranscriptFeed {
                 list[p.entry].calls[p.call].finished = date
             case .interrupted:
                 closePending()
+            case .queue(let operation, let id, let text):
+                switch operation {
+                case "enqueue":
+                    if seen.insert(id).inserted { waiting.append(TranscriptEntry(id: id, kind: .prompt, text: text)) }
+                case "dequeue":
+                    if !waiting.isEmpty { waiting.removeFirst() }
+                case "remove":
+                    if let i = waiting.firstIndex(where: { $0.text == text }) { waiting.remove(at: i) }
+                case "popAll":
+                    waiting.removeAll()
+                default: break
+                }
             }
         }
+        if waiting != queued { queued = waiting }
         entries = list
     }
 }

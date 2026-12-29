@@ -958,7 +958,7 @@ final class PaddedSurface: NSView {
         if show, simpleHost == nil {
             let host = NSHostingView(rootView: SimpleTranscriptView(feed: session.transcript, onDetailed: {
                 SettingsStore.shared.settings.terminal.toolCalls = .detailed
-            }))
+            }, onType: { [weak self] in self?.surface.focus() }))
             host.safeAreaRegions = []
             host.sizingOptions = []
             addSubview(host)

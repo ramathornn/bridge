@@ -6,11 +6,14 @@ import SwiftUI
 struct SimpleTranscriptView: View {
     var feed: TranscriptFeed
     var onDetailed: () -> Void
+    /// Called when a key is pressed while the conversation has the keyboard: give it to the terminal.
+    var onType: () -> Void
     private var store = SettingsStore.shared
 
-    init(feed: TranscriptFeed, onDetailed: @escaping () -> Void) {
+    init(feed: TranscriptFeed, onDetailed: @escaping () -> Void, onType: @escaping () -> Void = {}) {
         self.feed = feed
         self.onDetailed = onDetailed
+        self.onType = onType
     }
 
     var body: some View {
@@ -25,9 +28,13 @@ struct SimpleTranscriptView: View {
                 ForEach(feed.entries) { entry in
                     switch entry.kind {
                     case .prompt: PromptRow(text: entry.text, style: style)
-                    case .text: MessageText(text: entry.text, style: style)
+                    case .text: MessageText(text: entry.text, style: style, onType: onType)
                     case .tools: ToolRun(entry: entry, live: entry.id == lastId && entry.pending, feed: feed, style: style)
                     }
+                }
+                // Sent while Claude was busy: not part of the conversation yet, but on its way.
+                ForEach(feed.queued.filter { !$0.text.hasPrefix("<") }) { entry in
+                    PromptRow(text: entry.text, style: style, queued: true)
                 }
             }
             .padding(.leading, 16).padding(.trailing, 14).padding(.top, 34).padding(.bottom, 10)
@@ -61,6 +68,10 @@ struct TranscriptStyle {
         let f = Font.custom(fontName, size: size + delta)
         return bold ? f.weight(.semibold) : f
     }
+    /// The reading font: what Claude says and what was asked. Code and tool output keep `font`.
+    func prose(_ delta: CGFloat = 0, bold: Bool = false) -> Font {
+        .system(size: size + delta, weight: bold ? .semibold : .regular)
+    }
     var soft: Color { ink.opacity(0.62) }
     var faint: Color { ink.opacity(0.42) }
     var fill: Color { ink.opacity(0.055) }
@@ -69,79 +80,285 @@ struct TranscriptStyle {
 private struct PromptRow: View {
     var text: String
     var style: TranscriptStyle
+    var queued = false
 
     var body: some View {
-        Text(text)
-            .font(style.font())
-            .foregroundStyle(style.paper)
-            .lineSpacing(3)
-            .textSelection(.enabled)
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 4).fill(style.ink.opacity(0.86)))
-            .padding(.top, 6)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(text)
+                .font(style.prose())
+                .foregroundStyle(queued ? style.soft : style.ink)
+                .lineSpacing(4)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if queued {
+                Text("queued").font(style.prose(-3)).foregroundStyle(style.faint).fixedSize()
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(style.ink.opacity(queued ? 0.035 : 0.07)))
+        .padding(.top, 6)
     }
 }
 
-/// What Claude said, with just enough Markdown to read well: headings, bullets, inline styles, code.
-private struct MessageText: View {
+/// What Claude said, as one piece of text so a drag can select across paragraphs, lists, code and
+/// tables alike. Just enough Markdown to read well: headings, lists, tables, inline styles, code.
+private struct MessageText: NSViewRepresentable {
     var text: String
     var style: TranscriptStyle
+    var onType: () -> Void
 
-    private struct Block: Identifiable {
-        let id: Int
-        var text: AttributedString
-        var code = false
-        var heading = false
-        var indent: CGFloat = 0
+    final class Coordinator { var key = "" }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> ReadingTextView {
+        let view = ReadingTextView(usingTextLayoutManager: false)
+        view.isEditable = false
+        view.isSelectable = true
+        view.drawsBackground = false
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 2
+        view.textContainer?.widthTracksTextView = true
+        view.isVerticallyResizable = false
+        view.isHorizontallyResizable = false
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return view
+    }
+
+    func updateNSView(_ view: ReadingTextView, context: Context) {
+        view.onType = onType
+        let key = "\(style.fontName)|\(style.size)|\(style.ink)|\(text)"
+        guard key != context.coordinator.key else { return }
+        context.coordinator.key = key
+        view.textStorage?.setAttributedString(MessageMarkdown.render(text, style: style))
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ReadingTextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0,
+              let container = nsView.textContainer, let layout = nsView.layoutManager else { return nil }
+        if abs(container.size.width - width) > 0.5 {
+            container.size = NSSize(width: width, height: .greatestFiniteMagnitude)
+        }
+        layout.ensureLayout(for: container)
+        return CGSize(width: width, height: ceil(layout.usedRect(for: container).height))
+    }
+}
+
+/// A read-only text view that hands typing back to the terminal, so clicking in the conversation to
+/// select something never leaves the keyboard pointing at nothing.
+final class ReadingTextView: NSTextView {
+    var onType: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        guard !event.modifierFlags.contains(.command), let onType else { return super.keyDown(with: event) }
+        onType()
+        if let window, window.firstResponder !== self { window.sendEvent(event) }
+    }
+}
+
+/// Turns a message's Markdown into styled text.
+private enum MessageMarkdown {
+    private enum Kind {
+        case text(String, heading: Int, marker: String?, indent: CGFloat)
+        case code(String)
+        case table([[String]])
+    }
+    private struct Block {
+        var kind: Kind
         var gap = false
+    }
+
+    /// The cells of one `| a | b |` line.
+    private static func cells(_ line: String) -> [String] {
+        var body = line.replacingOccurrences(of: "\\|", with: "\u{1}")
+        if body.hasPrefix("|") { body.removeFirst() }
+        if body.hasSuffix("|") { body.removeLast() }
+        return body.components(separatedBy: "|").map {
+            $0.replacingOccurrences(of: "\u{1}", with: "|").trimmingCharacters(in: .whitespaces)
+        }
+    }
+
+    /// The `|---|:--:|` line that makes the line above it a table header.
+    private static func isRule(_ line: String) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        return t.hasPrefix("|") && t.contains("-") && t.allSatisfy { "|-: ".contains($0) }
     }
 
     private static func parse(_ source: String) -> [Block] {
         var blocks: [Block] = []
         var inCode = false, gap = false
-        for raw in source.components(separatedBy: "\n") {
+        let lines = source.components(separatedBy: "\n")
+        var i = 0
+        while i < lines.count {
+            let raw = lines[i]
+            i += 1
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("```") { inCode.toggle(); gap = true; continue }
             if inCode {
-                blocks.append(Block(id: blocks.count, text: AttributedString(raw), code: true, gap: gap)); gap = false
+                if !gap, let last = blocks.indices.last, case .code(let sofar) = blocks[last].kind {
+                    blocks[last].kind = .code(sofar + "\n" + raw)
+                } else {
+                    blocks.append(Block(kind: .code(raw), gap: true)); gap = false
+                }
                 continue
             }
             if trimmed.isEmpty { gap = true; continue }
+
+            if trimmed.hasPrefix("|"), i < lines.count, isRule(lines[i]) {
+                var rows = [cells(trimmed)]
+                i += 1
+                while i < lines.count {
+                    let next = lines[i].trimmingCharacters(in: .whitespaces)
+                    guard next.hasPrefix("|") else { break }
+                    rows.append(cells(next))
+                    i += 1
+                }
+                let width = rows[0].count
+                rows = rows.map { Array(($0 + Array(repeating: "", count: width)).prefix(width)) }
+                blocks.append(Block(kind: .table(rows), gap: true))
+                gap = true
+                continue
+            }
+
             var line = trimmed
-            var heading = false
-            if line.hasPrefix("#") {
-                line = String(line.drop { $0 == "#" }).trimmingCharacters(in: .whitespaces)
-                heading = true
+            var heading = 0
+            let hashes = line.prefix { $0 == "#" }.count
+            if (1...6).contains(hashes), line.dropFirst(hashes).first == " " {
+                line = String(line.dropFirst(hashes)).trimmingCharacters(in: .whitespaces)
+                heading = hashes
             }
             let leading = raw.prefix { $0 == " " }.count
-            var bullet = false
-            if line.hasPrefix("- ") || line.hasPrefix("* ") { line = String(line.dropFirst(2)); bullet = true }
-            var text = (try? AttributedString(markdown: line, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-                ?? AttributedString(line)
-            if bullet { text = AttributedString("• ") + text }
-            blocks.append(Block(id: blocks.count, text: text, heading: heading,
-                                indent: CGFloat(min(leading, 8)) * 6 + (bullet ? 4 : 0), gap: gap && !blocks.isEmpty))
+            var marker: String?
+            let digits = line.prefix { $0.isNumber }
+            let afterDigits = line.dropFirst(digits.count)
+            if line.hasPrefix("- ") || line.hasPrefix("* ") {
+                line = String(line.dropFirst(2)); marker = "•"
+            } else if (1...3).contains(digits.count), afterDigits.hasPrefix(". ") || afterDigits.hasPrefix(") ") {
+                line = String(afterDigits.dropFirst(2)); marker = "\(digits)."
+            }
+            blocks.append(Block(kind: .text(line, heading: heading, marker: marker,
+                                            indent: CGFloat(min(leading, 8)) * 6 + (marker == nil ? 0 : 4)),
+                                gap: gap))
             gap = false
         }
         return blocks
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            ForEach(Self.parse(text)) { block in
-                Text(block.text)
-                    .font(style.font(block.code ? -1 : 0, bold: block.heading))
-                    .foregroundStyle(block.code ? style.soft : style.ink)
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, block.indent + (block.code ? 10 : 0))
-                    .padding(.top, block.gap ? 8 : 0)
+    /// How much bigger than body text a heading of this level is.
+    private static func lift(_ level: Int) -> CGFloat {
+        switch level {
+        case 1: 5
+        case 2: 3
+        case 3: 1
+        default: 0
+        }
+    }
+
+    /// Bold, italic, inline code, strikethrough and links inside one line.
+    private static func inline(_ source: String, font base: NSFont, mono: NSFont, color: NSColor) -> NSAttributedString {
+        let parsed = (try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(source)
+        let out = NSMutableAttributedString()
+        for run in parsed.runs {
+            let intent = run.inlinePresentationIntent ?? []
+            var font = base
+            if intent.contains(.code) {
+                font = NSFont(descriptor: mono.fontDescriptor, size: max(8, base.pointSize - 1)) ?? mono
+            } else {
+                var traits = base.fontDescriptor.symbolicTraits
+                if intent.contains(.stronglyEmphasized) { traits.insert(.bold) }
+                if intent.contains(.emphasized) { traits.insert(.italic) }
+                if traits != base.fontDescriptor.symbolicTraits {
+                    font = NSFont(descriptor: base.fontDescriptor.withSymbolicTraits(traits), size: base.pointSize) ?? base
+                }
+            }
+            var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+            if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            if let link = run.link { attributes[.link] = link }
+            out.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attributes))
+        }
+        return out
+    }
+
+    static func render(_ source: String, style: TranscriptStyle) -> NSAttributedString {
+        let size = style.size
+        let ink = NSColor(style.ink)
+        let soft = ink.withAlphaComponent(0.62)
+        let body = NSFont.systemFont(ofSize: size)
+        let mono = NSFont(name: style.fontName, size: size - 1) ?? .monospacedSystemFont(ofSize: size - 1, weight: .regular)
+        let out = NSMutableAttributedString()
+
+        // Each piece is one paragraph. The line break that ends it carries its own styling, which is
+        // what makes the paragraph (or table cell) it closes keep its shape.
+        func add(_ piece: NSAttributedString, _ paragraph: NSParagraphStyle) {
+            if out.length > 0 {
+                out.append(NSAttributedString(string: "\n", attributes: out.attributes(at: out.length - 1, effectiveRange: nil)))
+            }
+            let m = NSMutableAttributedString(attributedString: piece.length == 0 ? NSAttributedString(string: " ", attributes: [.font: body]) : piece)
+            m.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: m.length))
+            out.append(m)
+        }
+        func paragraph(before: CGFloat, first: CGFloat = 0, rest: CGFloat = 0, line: CGFloat = 4) -> NSMutableParagraphStyle {
+            let p = NSMutableParagraphStyle()
+            p.paragraphSpacingBefore = out.length == 0 ? 0 : before
+            p.firstLineHeadIndent = first
+            p.headIndent = rest
+            p.lineSpacing = line
+            return p
+        }
+        /// A sliver of space, so a table does not sit flush against the text around it.
+        func spacer() {
+            add(NSAttributedString(string: " ", attributes: [.font: NSFont.systemFont(ofSize: 5)]), NSParagraphStyle.default)
+        }
+
+        for block in parse(source) {
+            switch block.kind {
+            case .text(let line, let heading, let marker, let indent):
+                let font = heading > 0 ? NSFont.systemFont(ofSize: size + lift(heading), weight: .semibold) : body
+                let content = inline(line, font: font, mono: mono, color: ink)
+                var before: CGFloat = block.gap ? 10 : 3
+                if heading > 0, block.gap { before += 5 }
+                guard let marker else {
+                    add(content, paragraph(before: before, first: indent, rest: indent))
+                    continue
+                }
+                let markerFont = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
+                let hang = indent + ceil((marker as NSString).size(withAttributes: [.font: markerFont]).width) + 8
+                let p = paragraph(before: before, first: indent, rest: hang)
+                p.tabStops = [NSTextTab(textAlignment: .left, location: hang)]
+                let item = NSMutableAttributedString(string: marker + "\t", attributes: [.font: markerFont, .foregroundColor: soft])
+                item.append(content)
+                add(item, p)
+
+            case .code(let code):
+                for (n, line) in code.components(separatedBy: "\n").enumerated() {
+                    add(NSAttributedString(string: line.isEmpty ? " " : line, attributes: [.font: mono, .foregroundColor: soft]),
+                        paragraph(before: n == 0 ? 10 : 0, first: 10, rest: 10, line: 3))
+                }
+
+            case .table(let rows):
+                if out.length > 0 { spacer() }
+                let table = NSTextTable()
+                table.numberOfColumns = rows[0].count
+                table.collapsesBorders = true
+                let cellFont = NSFont.systemFont(ofSize: size - 1)
+                let headFont = NSFont.systemFont(ofSize: size - 1, weight: .semibold)
+                for (r, row) in rows.enumerated() {
+                    for (c, cell) in row.enumerated() {
+                        let box = NSTextTableBlock(table: table, startingRow: r, rowSpan: 1, startingColumn: c, columnSpan: 1)
+                        box.setWidth(1, type: .absoluteValueType, for: .border)
+                        box.setWidth(7, type: .absoluteValueType, for: .padding)
+                        box.setBorderColor(ink.withAlphaComponent(0.18))
+                        if r == 0 { box.backgroundColor = ink.withAlphaComponent(0.055) }
+                        let p = NSMutableParagraphStyle()
+                        p.textBlocks = [box]
+                        p.lineSpacing = 3
+                        add(inline(cell, font: r == 0 ? headFont : cellFont, mono: mono, color: ink), p)
+                    }
+                }
+                spacer()
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 2)
+        return out
     }
 }
 
@@ -160,8 +377,9 @@ private struct ToolRun: View {
             CallRow(call: call, feed: feed, style: style)
         } else {
             let userOpen = feed.openRuns.contains(entry.id)
-            let open = userOpen || (live && !feed.closedRuns.contains(entry.id))
-            let shown = userOpen ? entry.calls : Array(entry.calls.suffix(Self.liveRows))
+            // Open unless closed by hand. A run still in progress shows only its latest rows.
+            let open = !feed.closedRuns.contains(entry.id)
+            let shown = userOpen || !live ? entry.calls : Array(entry.calls.suffix(Self.liveRows))
             let allOpen = entry.calls.allSatisfy { feed.openCalls.contains($0.id) }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
@@ -176,7 +394,7 @@ private struct ToolRun: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    if open, userOpen {
+                    if open, shown.count == entry.calls.count {
                         Button(allOpen ? "Close all" : "Open all") {
                             let ids = entry.calls.map(\.id)
                             if allOpen { feed.openCalls.subtract(ids) } else { feed.openCalls.formUnion(ids) }
