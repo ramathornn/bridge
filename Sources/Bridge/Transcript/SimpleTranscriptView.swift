@@ -47,7 +47,6 @@ struct SimpleTranscriptView: View {
             .padding(.top, 6).padding(.trailing, 14)
             .help("Show the terminal as Claude Code prints it  ⇧⌘O")
         }
-        .overlay(alignment: .bottom) { Rectangle().fill(style.ink.opacity(0.08)).frame(height: 1) }
     }
 }
 

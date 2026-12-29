@@ -102,37 +102,47 @@ enum TranscriptEvent: Sendable {
 
 /// Reads the whole conversation, tool calls and their output included, from Claude Code's session file.
 enum TranscriptReader {
-    /// A session file can run to hundreds of megabytes; the first read takes only its tail.
-    static let tailBytes: UInt64 = 8 * 1_048_576
+    /// A session file can run to hundreds of megabytes, so it is read a piece at a time.
+    static let chunkBytes = 16 * 1_048_576
 
-    /// Parses the complete lines after `offset` (nil: the tail of the file); returns the offset to continue from.
-    static func read(url: URL, from offset: UInt64?) -> (events: [TranscriptEvent], offset: UInt64) {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return ([], offset ?? 0) }
+    /// Parses every complete line after `offset`, however long the file; returns the offset to continue from.
+    static func read(url: URL, from offset: UInt64) -> (events: [TranscriptEvent], offset: UInt64) {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return ([], offset) }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
-        var start = offset ?? (size > tailBytes ? size - tailBytes : 0)
-        if size < start { start = 0 }                    // file was replaced: start over
-        guard size > start, (try? handle.seek(toOffset: start)) != nil,
-              let data = try? handle.readToEnd(), !data.isEmpty,
-              let lastNewline = data.lastIndex(of: 0x0A) else { return ([], start) }
+        var position = size < offset ? 0 : offset          // file was replaced: start over
 
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let userTag = Data(#""type":"user""#.utf8), assistantTag = Data(#""type":"assistant""#.utf8)
 
         var events: [TranscriptEvent] = []
-        var lineStart = data.startIndex
-        // A tail read begins mid-line: drop that first partial line.
-        if offset == nil, start > 0, let first = data.firstIndex(of: 0x0A) { lineStart = first + 1 }
-        while lineStart <= lastNewline {
-            let lineEnd = data[lineStart...].firstIndex(of: 0x0A) ?? lastNewline
-            let line = data[lineStart..<lineEnd]
-            lineStart = lineEnd + 1
-            guard line.range(of: userTag) != nil || line.range(of: assistantTag) != nil,
-                  let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-            parse(obj, formatter: formatter, into: &events)
+        var want = chunkBytes
+        while position < size {
+            guard (try? handle.seek(toOffset: position)) != nil,
+                  let data = try? handle.read(upToCount: want), !data.isEmpty else { break }
+            guard let lastNewline = data.lastIndex(of: 0x0A) else {
+                // One line longer than the piece (a pasted image, say): take a bigger piece, or
+                // wait for the rest of the line if this is the end of the file.
+                if data.count < want { break }
+                want *= 4
+                continue
+            }
+            autoreleasepool {
+                var lineStart = data.startIndex
+                while lineStart <= lastNewline {
+                    let lineEnd = data[lineStart...].firstIndex(of: 0x0A) ?? lastNewline
+                    let line = data[lineStart..<lineEnd]
+                    lineStart = lineEnd + 1
+                    guard line.range(of: userTag) != nil || line.range(of: assistantTag) != nil,
+                          let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+                    parse(obj, formatter: formatter, into: &events)
+                }
+            }
+            position += UInt64(lastNewline - data.startIndex + 1)
+            want = chunkBytes
         }
-        return (events, start + UInt64(lastNewline - data.startIndex + 1))
+        return (events, position)
     }
 
     private static func parse(_ obj: [String: Any], formatter: ISO8601DateFormatter, into events: inout [TranscriptEvent]) {
@@ -259,7 +269,7 @@ final class TranscriptFeed {
 
     @ObservationIgnored private var sessionId: String?
     @ObservationIgnored private var url: URL?
-    @ObservationIgnored private var offset: UInt64?
+    @ObservationIgnored private var offset: UInt64 = 0
     @ObservationIgnored private var seen = Set<String>()
     @ObservationIgnored private var place: [String: (entry: Int, call: Int)] = [:]
     @ObservationIgnored private var loading = false
@@ -274,7 +284,7 @@ final class TranscriptFeed {
         guard let claude = ClaudeResume.detect(in: surface), let id = claude.sessionId else { return false }
         if id != sessionId {
             sessionId = id
-            url = nil; offset = nil
+            url = nil; offset = 0
             entries = []; seen = []; place = [:]
             openRuns = []; closedRuns = []; openCalls = []; fullCalls = []
         }
@@ -335,19 +345,33 @@ final class TranscriptFeed {
 }
 
 extension TerminalSurface {
-    /// How many rows at the bottom of the screen Claude Code keeps for itself: the input box, the
-    /// status line under it and the "working" line above it. Nil when the box can't be found.
-    /// Never call from a SwiftTerm delegate callback: it takes the terminal lock.
+    /// How many rows at the bottom of the screen Claude Code keeps for itself: the input box between
+    /// its two rules, the status lines under it, and what it pins above it (token count, recap, the
+    /// "working" line). Those rows are left exactly as the terminal draws them. Nil when the box
+    /// can't be found. Never call from a SwiftTerm delegate callback: it takes the terminal lock.
     func claudeLiveRows() -> Int? {
         guard let snap = terminalContentSnapshot(region: .viewport) else { return nil }
-        let rules = snap.rows.indices.filter { i in
-            let t = snap.rows[i].text.trimmingCharacters(in: .whitespaces)
+        let lines = snap.rows.map { $0.text.trimmingCharacters(in: .whitespaces) }
+        let rules = lines.indices.filter { i in
+            let t = lines[i]
             guard t.count >= 20 else { return false }
             return t.allSatisfy { $0 == "─" } || t.hasPrefix("╭─") || t.hasPrefix("╰─")
         }
         guard var top = rules.last else { return nil }
         // The box has a rule above and below the text being typed; a rule much further up is output.
         if rules.count >= 2, top - rules[rules.count - 2] <= 12 { top = rules[rules.count - 2] }
-        return snap.rows.count - top + 2
+
+        // The token count sits right-aligned on the row above the box.
+        if top > 0, lines[top - 1].hasSuffix("tokens"), lines[top - 1].first?.isNumber == true { top -= 1 }
+        // Above that, after at most one blank row, a block Claude Code redraws in place: it opens
+        // with a spinner or recap mark, where conversation text opens with a bullet or a letter.
+        var end = top - 1
+        if end >= 0, lines[end].isEmpty { end -= 1 }
+        if end >= 0, !lines[end].isEmpty {
+            var start = end
+            while start > 0, !lines[start - 1].isEmpty, end - start < 10 { start -= 1 }
+            if let mark = lines[start].first, "·✢✳✶✻✽*※".contains(mark) { top = start }
+        }
+        return lines.count - top
     }
 }

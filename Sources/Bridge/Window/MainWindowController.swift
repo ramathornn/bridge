@@ -950,7 +950,7 @@ final class PaddedSurface: NSView {
             askingCall = pending
         }
         if askingCall != nil { return setSimple(false) }
-        liveRows = max(5, surface.claudeLiveRows() ?? 6)
+        liveRows = surface.claudeLiveRows() ?? 6
         setSimple(true)
     }
 
