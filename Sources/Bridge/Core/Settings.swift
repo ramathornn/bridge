@@ -9,6 +9,8 @@ enum WorkingDirectoryMode: String, Codable, CaseIterable { case previousSession,
 enum NewTabPlacement: String, Codable, CaseIterable { case afterCurrent, end }
 enum VoiceKey: String, Codable, CaseIterable { case fn, rightOption, leftOption, rightCommand, rightControl, leftControl }
 enum ClipboardAccess: String, Codable, CaseIterable { case deny, allow }
+/// How a Claude Code session is shown: `simple` folds tool calls into rows, `detailed` is the raw terminal.
+enum ToolCallView: String, Codable, CaseIterable { case simple, detailed }
 
 extension KeyedDecodingContainer {
     func get<T: Decodable>(_ key: Key, _ fallback: T) -> T {
@@ -132,6 +134,8 @@ struct BridgeSettings: Codable, Equatable {
         var hidePrompt = true
         /// Warp-style suggestions while typing at a zsh prompt: history, commands, folders and files.
         var autocomplete = true
+        /// Simple: Claude's tool calls are folded rows you can open. Detailed: everything, as Claude Code prints it.
+        var toolCalls: ToolCallView = .simple
 
         init() {}
         init(from d: Decoder) throws {
@@ -145,6 +149,7 @@ struct BridgeSettings: Codable, Equatable {
             promptAtBottom = c.get(.promptAtBottom, f.promptAtBottom)
             hidePrompt = c.get(.hidePrompt, f.hidePrompt)
             autocomplete = c.get(.autocomplete, f.autocomplete)
+            toolCalls = c.get(.toolCalls, f.toolCalls)
         }
     }
 

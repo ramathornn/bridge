@@ -159,6 +159,11 @@ private struct TerminalSettings: View {
                 Toggle("Suggest history, commands and paths while typing (like Warp)", isOn: $s.autocomplete)
             }
             Section("Claude Code") {
+                Picker("Tool calls", selection: $s.toolCalls) {
+                    Text("Simple").tag(ToolCallView.simple); Text("Detailed").tag(ToolCallView.detailed)
+                }.pickerStyle(.segmented)
+                Text("Simple folds commands, file reads and edits into rows you can open. Detailed shows everything as Claude Code prints it. ⇧⌘O switches.")
+                    .font(.caption).foregroundStyle(.secondary)
                 TextField("Command for new Claude sessions", text: $s.claudeCommand, prompt: Text("claude"))
                 Text("⇧⌘A opens a tab and runs this. Add flags here, e.g. `claude --continue`.")
                     .font(.caption).foregroundStyle(.secondary)

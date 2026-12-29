@@ -37,6 +37,8 @@ final class Session: Identifiable {
 
     /// What Claude has reported in this session (see `ActivityPanel`).
     @ObservationIgnored let activity = ActivityFeed()
+    /// The whole conversation, tool calls included, for the simple view (see `SimpleTranscriptView`).
+    @ObservationIgnored let transcript = TranscriptFeed()
 
     init(surface: TerminalSurface) { self.surface = surface }
 

@@ -704,6 +704,9 @@ class MainWindowController: NSWindowController, NSWindowDelegate, TerminalSurfac
             }
         case .togglePinOnTop: togglePin()
         case .toggleActivity: setActivity(open: !chrome.activityOpen)
+        case .toggleToolCalls:
+            let now = SettingsStore.shared.settings.terminal.toolCalls
+            SettingsStore.shared.settings.terminal.toolCalls = now == .simple ? .detailed : .simple
         case .toggleRichInput:
             if !SettingsStore.shared.settings.input.richInputEnabled {
                 SettingsStore.shared.settings.input.richInputEnabled = true
@@ -862,6 +865,14 @@ final class PaddedSurface: NSView {
     private var lastGitPoll = Date.distantPast
     /// Whether the prompt block should be shown at all (shell at a prompt, path bar enabled).
     private var chromeWanted = false
+    /// The simple view: the conversation with tool calls folded, drawn over everything but the rows
+    /// at the bottom that Claude Code keeps for its input box.
+    private var simpleHost: NSHostingView<SimpleTranscriptView>?
+    private var simpleShown = false
+    private var liveRows = 6
+    /// The tool call Claude stopped on to ask something; the terminal shows through while it waits.
+    private var askingCall: String?
+    private var flowingTicks = 0
 
     init(session: Session) {
         self.session = session
@@ -915,6 +926,47 @@ final class PaddedSurface: NSView {
             lastGitPoll = Date()
             session.refreshGit()
         }
+        refreshSimple()
+        needsLayout = true
+    }
+
+    /// Decides whether the simple view covers the terminal right now, and how much of it.
+    private func refreshSimple() {
+        let wanted = SettingsStore.shared.settings.terminal.toolCalls == .simple
+            && (surface.process?.running ?? false) && !isHiddenOrHasHiddenAncestor
+        guard wanted, session.transcript.refresh(surface: surface), !session.transcript.entries.isEmpty else {
+            askingCall = nil
+            return setSimple(false)
+        }
+        // While a tool runs Claude Code keeps redrawing its timer. A tool call that is pending with
+        // the terminal gone quiet means Claude is asking (a permission, a question): show the
+        // terminal until that call is answered or output has been flowing again for a few seconds.
+        let quiet = Date().timeIntervalSince(session.lastOutput)
+        flowingTicks = quiet < 0.6 ? flowingTicks + 1 : 0
+        let pending = session.transcript.pendingCallId
+        if let asking = askingCall {
+            if pending != asking || flowingTicks >= 6 { askingCall = nil }
+        } else if let pending, quiet > 1.5 {
+            askingCall = pending
+        }
+        if askingCall != nil { return setSimple(false) }
+        liveRows = max(5, surface.claudeLiveRows() ?? 6)
+        setSimple(true)
+    }
+
+    private func setSimple(_ show: Bool) {
+        if show, simpleHost == nil {
+            let host = NSHostingView(rootView: SimpleTranscriptView(feed: session.transcript, onDetailed: {
+                SettingsStore.shared.settings.terminal.toolCalls = .detailed
+            }))
+            host.safeAreaRegions = []
+            host.sizingOptions = []
+            addSubview(host)
+            simpleHost = host
+        }
+        guard simpleShown != show else { return }
+        simpleShown = show
+        simpleHost?.isHidden = !show
         needsLayout = true
     }
 
@@ -952,6 +1004,12 @@ final class PaddedSurface: NSView {
         chipHost.isHidden = !(chromeWanted && fits)
         chipHost.frame = NSRect(x: 0, y: promptTop, width: bounds.width, height: CGFloat(Self.promptPadRows) * ch)
         hint.frame = NSRect(x: 16, y: 8, width: max(0, bounds.width - 32), height: max(0, sf.minY - 12))
+        if let host = simpleHost, simpleShown {
+            // Too short a pane to hold both: leave it to the terminal.
+            let liveTop = sf.minY + leftover + ch * CGFloat(liveRows)
+            host.isHidden = bounds.height - liveTop < 80
+            host.frame = NSRect(x: 0, y: liveTop, width: bounds.width, height: max(0, bounds.height - liveTop))
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {

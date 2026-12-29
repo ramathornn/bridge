@@ -10,7 +10,7 @@ enum BridgeAction: String, Codable, CaseIterable {
     case renameTab, clearTerminal
     case zoomIn, zoomOut, zoomReset
     case openSettings, showKeybindings
-    case toggleHotkeyWindow, togglePinOnTop, toggleTabLayout, toggleRichInput, toggleActivity
+    case toggleHotkeyWindow, togglePinOnTop, toggleTabLayout, toggleRichInput, toggleActivity, toggleToolCalls
 
     var title: String {
         switch self {
@@ -46,6 +46,7 @@ enum BridgeAction: String, Codable, CaseIterable {
         case .toggleTabLayout: return "Toggle Tabs Top / Left"
         case .toggleRichInput: return "Toggle Rich Input"
         case .toggleActivity: return "Toggle Activity Panel"
+        case .toggleToolCalls: return "Toggle Simple / Detailed Tool Calls"
         }
     }
 
@@ -193,6 +194,7 @@ final class Keybindings {
         .init(action: .toggleTabLayout, keys: "shift+cmd+b"),
         .init(action: .toggleRichInput, keys: "ctrl+g"),
         .init(action: .toggleActivity, keys: "shift+cmd+i"),
+        .init(action: .toggleToolCalls, keys: "shift+cmd+o"),
     ]
 
     private(set) var bindings: [Keybinding] = Keybindings.defaults

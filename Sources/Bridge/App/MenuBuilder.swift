@@ -49,6 +49,7 @@ enum MenuBuilder {
         view.addItem(item(.toggleTabLayout, target: target))
         view.addItem(item(.toggleRichInput, target: target))
         view.addItem(item(.toggleActivity, target: target))
+        view.addItem(item(.toggleToolCalls, target: target))
         view.addItem(item(.togglePinOnTop, target: target))
         view.addItem(.separator())
         view.addItem(item(.zoomIn, target: target))
