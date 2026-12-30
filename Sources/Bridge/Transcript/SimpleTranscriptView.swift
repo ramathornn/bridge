@@ -17,6 +17,10 @@ struct SimpleTranscriptView: View {
     }
 
     private static let bottom = "transcript-bottom"
+    /// Whether the view is following the end of the conversation. Not view state: changing it redraws nothing.
+    @State private var pin = Pin()
+    private final class Pin { var on = true }
+    private struct ScrollMetrics: Equatable { var content, container, offset, inset: CGFloat }
 
     var body: some View {
         let appearance = store.settings.appearance
@@ -51,7 +55,21 @@ struct SimpleTranscriptView: View {
         // Sending a message always brings the end back into view, however far up the reader had scrolled.
         .onChange(of: sent) { old, new in
             guard new > old else { return }
+            pin.on = true
             DispatchQueue.main.async { proxy.scrollTo(Self.bottom, anchor: .bottom) }
+        }
+        // Stay at the end while it is where the reader is: when the conversation grows, or the view is
+        // resized as Claude's own rows under it come and go, follow it. Only the reader scrolling away
+        // (the offset moving with nothing else changing) lets go, and scrolling back down takes hold again.
+        .onScrollGeometryChange(for: ScrollMetrics.self) { g in
+            ScrollMetrics(content: g.contentSize.height, container: g.containerSize.height,
+                          offset: g.contentOffset.y, inset: g.contentInsets.bottom)
+        } action: { old, new in
+            if new.content != old.content || new.container != old.container {
+                if pin.on { proxy.scrollTo(Self.bottom, anchor: .bottom) }
+            } else {
+                pin.on = new.content + new.inset - new.offset - new.container < 60
+            }
         }
         }
         .background(style.paper)
