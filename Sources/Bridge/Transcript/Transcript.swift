@@ -93,7 +93,8 @@ struct TranscriptEntry: Identifiable, Sendable, Equatable {
 }
 
 enum TranscriptEvent: Sendable {
-    case prompt(id: String, text: String)
+    /// `message` is the session-file line it came from and `parent` the line that one answers.
+    case prompt(id: String, text: String, message: String, parent: String)
     case text(id: String, text: String)
     case call(ToolCall)
     case result(id: String, text: String, isError: Bool, date: Date?)
@@ -160,13 +161,14 @@ enum TranscriptReader {
               let message = obj["message"] as? [String: Any] else { return }
         let date = (obj["timestamp"] as? String).flatMap { formatter.date(from: $0) }
         let uuid = obj["uuid"] as? String ?? UUID().uuidString
+        let parent = obj["parentUuid"] as? String ?? ""
 
         func prompt(_ raw: String, _ id: String) {
             let text = raw.withoutPasteTags
             if text.hasPrefix("[Request interrupted") { events.append(.interrupted); return }
             // Slash-command wrappers and hook output are not things the user asked.
             guard !text.isEmpty, !text.hasPrefix("<") else { return }
-            events.append(.prompt(id: id, text: text))
+            events.append(.prompt(id: id, text: text, message: uuid, parent: parent))
         }
 
         if let s = message["content"] as? String {
@@ -283,6 +285,8 @@ final class TranscriptFeed {
     @ObservationIgnored private var seen = Set<String>()
     @ObservationIgnored private var place: [String: (entry: Int, call: Int)] = [:]
     @ObservationIgnored private var loading = false
+    /// The message the user sent last: its line in the session file, the line it answers, and its entries.
+    @ObservationIgnored private var lastPrompt: (message: String, parent: String, ids: Set<String>)?
 
     /// True while the last thing in the conversation is a tool call with no result yet.
     var hasPendingCall: Bool { entries.last?.pending ?? false }
@@ -295,7 +299,7 @@ final class TranscriptFeed {
         if id != sessionId {
             sessionId = id
             url = nil; offset = 0
-            entries = []; queued = []; seen = []; place = [:]
+            entries = []; queued = []; seen = []; place = [:]; lastPrompt = nil
             openRuns = []; closedRuns = []; openCalls = []; fullCalls = []
         }
         guard !loading else { return true }
@@ -327,9 +331,19 @@ final class TranscriptFeed {
         }
         for event in events {
             switch event {
-            case .prompt(let id, let text):
+            case .prompt(let id, let text, let message, let parent):
                 guard seen.insert(id).inserted else { continue }
                 closePending()
+                if let sent = lastPrompt, sent.message == message {
+                    lastPrompt?.ids.insert(id)
+                } else {
+                    // Escape before Claude answers takes the message back for editing. The session file
+                    // keeps it, and the one sent in its place answers the same line: show only that one.
+                    if let sent = lastPrompt, sent.parent == parent {
+                        while let last = list.last, last.kind == .prompt, sent.ids.contains(last.id) { list.removeLast() }
+                    }
+                    lastPrompt = (message, parent, [id])
+                }
                 if let i = waiting.firstIndex(where: { $0.text == text }) { waiting.remove(at: i) }
                 list.append(TranscriptEntry(id: id, kind: .prompt, text: text))
             case .text(let id, let text):

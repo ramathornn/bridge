@@ -19,7 +19,7 @@ struct SimpleTranscriptView: View {
     private static let bottom = "transcript-bottom"
     /// Whether the view is following the end of the conversation. Not view state: changing it redraws nothing.
     @State private var pin = Pin()
-    private final class Pin { var on = true }
+    private final class Pin { var on = true; var jumping = false }
     private struct ScrollMetrics: Equatable { var content, container, offset, inset: CGFloat }
 
     var body: some View {
@@ -65,10 +65,18 @@ struct SimpleTranscriptView: View {
             ScrollMetrics(content: g.contentSize.height, container: g.containerSize.height,
                           offset: g.contentOffset.y, inset: g.contentInsets.bottom)
         } action: { old, new in
+            let gap = new.content + new.inset - new.offset - new.container
             if new.content != old.content || new.container != old.container {
-                if pin.on { proxy.scrollTo(Self.bottom, anchor: .bottom) }
-            } else {
-                pin.on = new.content + new.inset - new.offset - new.container < 60
+                // Rows are measured as they come into view, so a jump to the end can itself change the
+                // height. Jump only when the end is out of reach, and once per pass, so it settles.
+                guard pin.on, gap > 1, !pin.jumping else { return }
+                pin.jumping = true
+                DispatchQueue.main.async {
+                    pin.jumping = false
+                    proxy.scrollTo(Self.bottom, anchor: .bottom)
+                }
+            } else if !pin.jumping {
+                pin.on = gap < 60
             }
         }
         }
