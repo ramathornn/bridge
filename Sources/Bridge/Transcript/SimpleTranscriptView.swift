@@ -63,7 +63,7 @@ struct SimpleTranscriptView: View {
                     .background(Capsule().fill(style.ink.opacity(0.08)))
                     .overlay(Capsule().stroke(style.ink.opacity(0.12)))
             }
-            .buttonStyle(.plain).foregroundStyle(style.ink.opacity(0.65))
+            .buttonStyle(.plain).pointerStyle(.link).foregroundStyle(style.ink.opacity(0.65))
             .padding(.top, 6).padding(.trailing, 14)
             .help("Show the terminal as Claude Code prints it  ⇧⌘O")
         }
@@ -406,13 +406,13 @@ private struct ToolRun: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).pointerStyle(.link)
                     if open, shown.count == entry.calls.count {
                         Button(allOpen ? "Close all" : "Open all") {
                             let ids = entry.calls.map(\.id)
                             if allOpen { feed.openCalls.subtract(ids) } else { feed.openCalls.formUnion(ids) }
                         }
-                        .buttonStyle(.plain).foregroundStyle(style.accent)
+                        .buttonStyle(.plain).pointerStyle(.link).foregroundStyle(style.accent)
                     }
                 }
                 .font(style.font(-1))
@@ -424,7 +424,7 @@ private struct ToolRun: View {
                     VStack(alignment: .leading, spacing: 0) {
                         if shown.count < entry.calls.count {
                             Button("\(entry.calls.count - shown.count) earlier") { feed.openRuns.insert(entry.id) }
-                                .buttonStyle(.plain).font(style.font(-2)).foregroundStyle(style.faint)
+                                .buttonStyle(.plain).pointerStyle(.link).font(style.font(-2)).foregroundStyle(style.faint)
                                 .padding(.horizontal, 6).padding(.vertical, 3)
                         }
                         ForEach(shown) { CallRow(call: $0, feed: feed, style: style) }
@@ -476,7 +476,7 @@ private struct CallRow: View {
                 .background(RoundedRectangle(cornerRadius: 5).fill(hovering ? style.fill : .clear))
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).pointerStyle(.link)
             .onHover { hovering = $0 }
             if open { detail }
         }
@@ -503,7 +503,7 @@ private struct CallRow: View {
                 Button(full ? "Show less" : "Show all \(lines.count) lines") {
                     if full { feed.fullCalls.remove(call.id) } else { feed.fullCalls.insert(call.id) }
                 }
-                .buttonStyle(.plain).font(style.font(-2, bold: true)).foregroundStyle(style.accent)
+                .buttonStyle(.plain).pointerStyle(.link).font(style.font(-2, bold: true)).foregroundStyle(style.accent)
             }
         }
         .padding(10)

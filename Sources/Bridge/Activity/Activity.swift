@@ -86,8 +86,9 @@ enum ActivityTranscript {
             kind = message["stop_reason"] as? String == "end_turn" ? .reply : .note
         } else {
             // Slash-command wrappers, hook output and interrupt markers are not things the user asked.
-            guard !text.hasPrefix("<"), !text.hasPrefix("[Request interrupted") else { return nil }
-            kind = .prompt
+            let asked = text.withoutPasteTags
+            guard !asked.isEmpty, !asked.hasPrefix("<"), !asked.hasPrefix("[Request interrupted") else { return nil }
+            return ActivityItem(id: id, kind: .prompt, text: asked, date: date)
         }
         return ActivityItem(id: id, kind: kind, text: text, date: date)
     }

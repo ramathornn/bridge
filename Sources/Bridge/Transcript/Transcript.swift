@@ -150,7 +150,7 @@ enum TranscriptReader {
 
     private static func parse(_ obj: [String: Any], formatter: ISO8601DateFormatter, into events: inout [TranscriptEvent]) {
         if obj["type"] as? String == "queue-operation", let operation = obj["operation"] as? String {
-            let text = (obj["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = (obj["content"] as? String ?? "").withoutPasteTags
             events.append(.queue(operation: operation, id: "queued-\(obj["timestamp"] as? String ?? UUID().uuidString)", text: text))
             return
         }
@@ -162,7 +162,7 @@ enum TranscriptReader {
         let uuid = obj["uuid"] as? String ?? UUID().uuidString
 
         func prompt(_ raw: String, _ id: String) {
-            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = raw.withoutPasteTags
             if text.hasPrefix("[Request interrupted") { events.append(.interrupted); return }
             // Slash-command wrappers and hook output are not things the user asked.
             guard !text.isEmpty, !text.hasPrefix("<") else { return }
@@ -398,5 +398,14 @@ extension TerminalSurface {
             if let mark = lines[start].first, "·✢✳✶✻✽*※".contains(mark) { top = start }
         }
         return lines.count - top
+    }
+}
+
+extension String {
+    /// A message as the user sent it: Claude Code wraps a pasted block in `<pasted_content id="…">` tags,
+    /// and a message that is nothing but a paste would otherwise read as a wrapper and be left out.
+    var withoutPasteTags: String {
+        replacingOccurrences(of: #"</?pasted_content[^>]*>"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
