@@ -21,6 +21,12 @@ struct SimpleTranscriptView: View {
     @State private var pin = Pin()
     private final class Pin { var on = true; var jumping = false }
     private struct ScrollMetrics: Equatable { var content, container, offset, inset: CGFloat }
+    /// Where the drawn part of the conversation starts. Every row drawn is measured, so the height of
+    /// the whole is exact and the end is a place the view can go to and stay at. Drawing rows only as
+    /// they scroll into view left the height a guess: the view went blank, stopped short of the end,
+    /// or bounced. A long conversation therefore opens on its latest part, with the rest one click away.
+    @State private var first: Int?
+    private static let page = 30
 
     var body: some View {
         let appearance = store.settings.appearance
@@ -32,10 +38,21 @@ struct SimpleTranscriptView: View {
         let waiting = feed.queued.filter { !$0.text.hasPrefix("<") }
         // Goes up by one each time something is sent, and stays put when a queued message is taken up.
         let sent = feed.entries.reduce(0) { $1.kind == .prompt ? $0 + 1 : $0 } + waiting.count
+        let count = feed.entries.count
+        let start = min(first ?? max(0, count - Self.page), count)
         ScrollViewReader { proxy in
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                ForEach(feed.entries) { entry in
+            VStack(alignment: .leading, spacing: 12) {
+                if start > 0 {
+                    Button { first = max(0, start - Self.page) } label: {
+                        Text("Show earlier messages").font(style.prose(-2)).foregroundStyle(style.soft)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(Capsule().fill(style.fill))
+                    }
+                    .buttonStyle(.plain).pointerStyle(.link)
+                    .frame(maxWidth: .infinity)
+                }
+                ForEach(feed.entries[start...]) { entry in
                     switch entry.kind {
                     case .prompt: PromptRow(text: entry.text, style: style)
                     case .text: MessageText(text: entry.text, style: style, onType: onType)
@@ -52,6 +69,11 @@ struct SimpleTranscriptView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .defaultScrollAnchor(.bottom)
+        // Fix the start once the conversation is known, so rows are only ever added while it is read.
+        .onChange(of: count, initial: true) { old, new in
+            if new == 0 { first = nil }
+            else if first == nil || new < old { first = max(0, new - Self.page) }
+        }
         // Sending a message always brings the end back into view, however far up the reader had scrolled.
         .onChange(of: sent) { old, new in
             guard new > old else { return }
@@ -120,10 +142,16 @@ private struct PromptRow: View {
     var text: String
     var style: TranscriptStyle
     var queued = false
+    /// A pasted log or another session's report can run to megabytes, and every row is drawn whole:
+    /// show the start of a long message until the rest is asked for.
+    @State private var whole = false
+    private static let limit = 1500
 
     var body: some View {
+        let long = text.utf16.count > Self.limit
+        VStack(alignment: .leading, spacing: 6) {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(text)
+            Text(long && !whole ? String(text.prefix(Self.limit)) + "…" : text)
                 .font(style.prose())
                 .foregroundStyle(queued ? style.soft : style.ink)
                 .lineSpacing(4)
@@ -132,6 +160,12 @@ private struct PromptRow: View {
             if queued {
                 Text("queued").font(style.prose(-3)).foregroundStyle(style.faint).fixedSize()
             }
+        }
+        if long {
+            Button(whole ? "Show less" : "Show all") { whole.toggle() }
+                .buttonStyle(.plain).pointerStyle(.link)
+                .font(style.prose(-2)).foregroundStyle(style.soft)
+        }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 8).fill(style.ink.opacity(queued ? 0.035 : 0.07)))
