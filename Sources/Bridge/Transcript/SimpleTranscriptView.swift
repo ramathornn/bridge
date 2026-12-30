@@ -16,6 +16,8 @@ struct SimpleTranscriptView: View {
         self.onType = onType
     }
 
+    private static let bottom = "transcript-bottom"
+
     var body: some View {
         let appearance = store.settings.appearance
         let theme = TerminalTheme.resolve(appearance.theme)
@@ -23,6 +25,10 @@ struct SimpleTranscriptView: View {
                                     ink: Color(nsColor: theme.foreground), paper: Color(nsColor: theme.background),
                                     accent: Color(nsColor: theme.cursor))
         let lastId = feed.entries.last?.id
+        let waiting = feed.queued.filter { !$0.text.hasPrefix("<") }
+        // Goes up by one each time something is sent, and stays put when a queued message is taken up.
+        let sent = feed.entries.reduce(0) { $1.kind == .prompt ? $0 + 1 : $0 } + waiting.count
+        ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 ForEach(feed.entries) { entry in
@@ -33,14 +39,21 @@ struct SimpleTranscriptView: View {
                     }
                 }
                 // Sent while Claude was busy: not part of the conversation yet, but on its way.
-                ForEach(feed.queued.filter { !$0.text.hasPrefix("<") }) { entry in
+                ForEach(waiting) { entry in
                     PromptRow(text: entry.text, style: style, queued: true)
                 }
+                Color.clear.frame(height: 1).id(Self.bottom)
             }
             .padding(.leading, 16).padding(.trailing, 14).padding(.top, 34).padding(.bottom, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .defaultScrollAnchor(.bottom)
+        // Sending a message always brings the end back into view, however far up the reader had scrolled.
+        .onChange(of: sent) { old, new in
+            guard new > old else { return }
+            DispatchQueue.main.async { proxy.scrollTo(Self.bottom, anchor: .bottom) }
+        }
+        }
         .background(style.paper)
         .overlay(alignment: .topTrailing) {
             Button(action: onDetailed) {

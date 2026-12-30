@@ -3,8 +3,9 @@ import SwiftUI
 
 /// One entry in a tab's activity history: something the user asked, or a message Claude ended a turn with.
 struct ActivityItem: Identifiable, Sendable, Equatable {
-    /// `note` is what Claude says between tool calls, before the turn ends. The phone remote shows it; the panel does not.
-    enum Kind: Sendable { case prompt, reply, note }
+    /// `note` is what Claude says between tool calls, before the turn ends, and `step` is one tool call
+    /// in a few words. The phone remote shows both; the panel does not.
+    enum Kind: Sendable { case prompt, reply, note, step }
     let id: String
     let kind: Kind
     let text: String
@@ -71,6 +72,12 @@ enum ActivityTranscript {
             text = blocks.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined(separator: "\n\n")
         }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let date = (obj["timestamp"] as? String).flatMap { formatter.date(from: $0) }
+        let id = obj["uuid"] as? String ?? UUID().uuidString
+        if text.isEmpty, type == "assistant", let blocks = message["content"] as? [[String: Any]],
+           let tool = blocks.first(where: { $0["type"] as? String == "tool_use" }), let label = step(tool) {
+            return ActivityItem(id: id, kind: .step, text: label, date: date)
+        }
         guard !text.isEmpty else { return nil }
 
         let kind: ActivityItem.Kind
@@ -82,8 +89,27 @@ enum ActivityTranscript {
             guard !text.hasPrefix("<"), !text.hasPrefix("[Request interrupted") else { return nil }
             kind = .prompt
         }
-        let date = (obj["timestamp"] as? String).flatMap { formatter.date(from: $0) }
-        return ActivityItem(id: obj["uuid"] as? String ?? UUID().uuidString, kind: kind, text: text, date: date)
+        return ActivityItem(id: id, kind: kind, text: text, date: date)
+    }
+
+    /// A tool call as one plain line: what the tool is, then the most telling thing it was given.
+    private static func step(_ tool: [String: Any]) -> String? {
+        guard var name = tool["name"] as? String, !name.isEmpty else { return nil }
+        if name.hasPrefix("mcp__"), let last = name.components(separatedBy: "__").last, !last.isEmpty {
+            name = last.replacingOccurrences(of: "_", with: " ")
+        }
+        let input = tool["input"] as? [String: Any] ?? [:]
+        var what = ""
+        if let path = (input["file_path"] ?? input["notebook_path"]) as? String {
+            what = (path as NSString).lastPathComponent
+        } else {
+            for key in ["description", "pattern", "query", "url", "skill", "command", "prompt"] {
+                if let value = input[key] as? String, !value.isEmpty { what = value; break }
+            }
+        }
+        what = what.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        if what.count > 90 { what = what.prefix(90) + "…" }
+        return what.isEmpty ? name : "\(name) · \(what)"
     }
 }
 
@@ -142,7 +168,7 @@ private struct ActivityTurn: Identifiable {
                 // A message sent while Claude was still working belongs to the turn in progress.
                 if let last = turns.last, last.replies.isEmpty, last.prompt != nil { continue }
                 turns.append(ActivityTurn(id: item.id, prompt: item))
-            case .note:
+            case .note, .step:
                 continue
             case .reply:
                 if turns.isEmpty { turns.append(ActivityTurn(id: item.id)) }

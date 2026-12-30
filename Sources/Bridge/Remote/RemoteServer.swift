@@ -285,12 +285,15 @@ final class RemoteServer {
         var lines = s.surface.tailLines(scrollback: 300)
         while let l = lines.last, l.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
         out["screen"] = lines.joined(separator: "\n")
-        // While Claude is mid-turn, the bottom of its screen is the only thing that moves second by second.
+        // While Claude is mid-turn, say so in its own words: the status line it keeps above its prompt
+        // ("Levitating… (12s · 340 tokens)"), without the rest of the terminal around it.
         if out["kind"] as? String == "claude", tab.status == .working {
-            out["live"] = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.suffix(16).joined(separator: "\n")
+            let status = lines.suffix(16).last { $0.contains("…") && $0.contains("(") && $0.first.map { !$0.isLetter && !$0.isNumber } == true }
+            out["live"] = status.map { String($0.drop { !$0.isLetter }) } ?? "Working…"
         }
-        out["items"] = s.activity.items.suffix(80).map { item -> [String: Any] in
-            var o: [String: Any] = ["kind": item.kind == .prompt ? "asked" : item.kind == .reply ? "said" : "note", "text": item.text]
+        let kinds: [ActivityItem.Kind: String] = [.prompt: "asked", .reply: "said", .note: "note", .step: "step"]
+        out["items"] = s.activity.items.suffix(240).map { item -> [String: Any] in
+            var o: [String: Any] = ["kind": kinds[item.kind] ?? "note", "text": item.text]
             if let d = item.date { o["at"] = d.timeIntervalSince1970 }
             return o
         }
